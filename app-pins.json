@@ -18,11 +18,23 @@
       "rev": "de20d0356de831e85e1ea0551c703365d7354ca2",
       "version": "0.7.194"
     },
+    "blindradio": {
+      "hash": "sha256-ksWWZqj2m13SbPhWwxQbD62MJqgXryIvHEJigtibME0=",
+      "repo": "serrebidev/blindradio",
+      "rev": "54e33ce94efa22d3a45dcd1c07b2ec88ee4692b6",
+      "version": "0.3.46"
+    },
     "blindrss": {
       "hash": "sha256-zpfGGUhHo52hOTZcZote3XE9ENsZ9PdaZKI1mTxBtAw=",
       "repo": "serrebidev/BlindRSS-Rust",
       "rev": "bf3326ce887e77a2abaf3cb8636efc7c7f3da3fa",
       "version": "0.1.159"
+    },
+    "fenrir-voice": {
+      "hash": "sha256-QoFob7GQkKywaMosDYwWrxsSDbrBZuqqiFpelnPCJSA=",
+      "repo": "joshknnd1982/fenrir-voice",
+      "rev": "0b9f2d1e9d932fc647f437bd4034fa5bbe8db663",
+      "version": "1.0.0"
     },
     "fun-with-language": {
       "hash": "sha256-LM+nevDiOuzGHYagIFCpLpLt2rKnTZLYFzYaKAgqaVA=",
@@ -43,9 +55,9 @@
       "version": "1.37.4"
     },
     "sona-telegram": {
-      "hash": "sha256-v1DpQ+Zm5VHsjNbxAU7gs/zKEtZSe8TxunsnbmHaoyI=",
+      "hash": "sha256-dEoEk3I5WJu6ZeyKiB6MxxetUeMcw/EdKkwdhWhPL4M=",
       "repo": "sona-linux/sona-telegram",
-      "rev": "e956572c396707705808f81bfa848f5924068659",
+      "rev": "44d12a658ee30e018d2c41e03670c4cc24b96081",
       "version": "2.5.0"
     },
     "vmctl": {
@@ -56,8 +68,8 @@
     }
   },
   "from": {
-    "lastModified": 1798745560,
-    "rev": "73ae277975e31d2ebf8cfa0dce3870efb30c13a8"
+    "lastModified": 1798832354,
+    "rev": "7ce9d426c13dd6cbe9f38eaac22ff5b5be665b15"
   },
   "inputs": {
     "audiovault-desktop": {
@@ -68,11 +80,11 @@
       "rev": "17a050251a8ae5463c5817bbea57d0c8bdf70677"
     },
     "barnard-window": {
-      "lastModified": 1798106561,
-      "narHash": "sha256-1fSPt04vKqMNrLSDvWQyQQLGdIyQkzoE9uA8Ae3jlo8=",
+      "lastModified": 1798781655,
+      "narHash": "sha256-Ggd2rkxdcKXoTauFNweUFDSDkIk9hBmGR4XwYsbe8Os=",
       "owner": "sona-linux",
       "repo": "barnard-window",
-      "rev": "f872c587b676bd02ad14e0f0c33f93e5a571b38d"
+      "rev": "c78187cd34352d30a77fed80e24de8fa36cdf5c4"
     },
     "coderabbit": {
       "lastModified": 1797884623,
@@ -89,11 +101,11 @@
       "rev": "1b18ac53b20d08b9a732ab93a84ef1c3a9e3ba69"
     },
     "postroom": {
-      "lastModified": 1798458267,
-      "narHash": "sha256-udeUle2q6aBYGpfLOpTVao1WMJYoMsYFWqyB/bbnzHk=",
+      "lastModified": 1798781689,
+      "narHash": "sha256-cHThzs8zhm9D7AULPqZweFOPwllQSybyHR6sTfvhy6Q=",
       "owner": "sona-linux",
       "repo": "postroom",
-      "rev": "43e5b3088f58f35c9db7ff38996c24821a58377a"
+      "rev": "59510a5b042e696fce02ff50413345458eb3bbb6"
     },
     "sona-broadcast-center": {
       "lastModified": 1798702686,
@@ -117,11 +129,11 @@
       "rev": "8e6d28048cb39dd9831b3bcd973a19e325bd46ba"
     },
     "sona-jukebox": {
-      "lastModified": 1796569698,
-      "narHash": "sha256-0LHCtwEyPfQ9y2M+8ODQHjDyYEI+aoUPbZEkOR5jhnE=",
+      "lastModified": 1798781659,
+      "narHash": "sha256-fGvOxHLei/NusmQR+j23OGfTf2cBDcK6Vk8S495PF4Q=",
       "owner": "sona-linux",
       "repo": "sona-jukebox",
-      "rev": "3846b1e895b2057fb40f9bc3c76f05721a10682d"
+      "rev": "cf1ccbee94e4302bb0bdfcc24b0816ed89935578"
     },
     "sona-magnifier": {
       "lastModified": 1798434789,
@@ -131,32 +143,32 @@
       "rev": "73990d764dee04a094a47c92f1d4256d2b85a4f9"
     },
     "sona-media-center": {
-      "lastModified": 1798679552,
-      "narHash": "sha256-GPW9z3JMwNnlQsPiFHjLgEORM+BH00SDOWlFJpNT4JU=",
+      "lastModified": 1798812515,
+      "narHash": "sha256-P6Xiy07HXqZoWV9c+75YLlzwmD2XQ89vpEYgtD3EMTs=",
       "owner": "sona-linux",
       "repo": "sona-media-center",
-      "rev": "058240840486f4a8bc3bf4232a0d1c1ea4baf173"
+      "rev": "d3f1da49f440658f156668cbae975804d0941dd5"
     },
     "sona-mud": {
-      "lastModified": 1798316479,
-      "narHash": "sha256-+DTh6Oa3/vspQeQSn4vSr4JRxnoolnBDNx+e39/y/jU=",
+      "lastModified": 1798781666,
+      "narHash": "sha256-gR4ITMj6Js8BAzyKeqBGlYo1299u0Eg3mRbpHwlq6s0=",
       "owner": "sona-linux",
       "repo": "sona-mud",
-      "rev": "0af2cb1f483a78243f91bd952a0eaccdddba7fe0"
+      "rev": "0b81d3fd9803d8496b70a50193b0ac65f71537a3"
     },
     "sona-studio": {
-      "lastModified": 1798639268,
-      "narHash": "sha256-jEfaOgna87JE19zFdC13jf/GAR+6QBPLDIsGBz348mc=",
+      "lastModified": 1798781669,
+      "narHash": "sha256-LWDd4C8Snd41LKyIlPetj1Y3YsPfKZzmi47DhE198Cg=",
       "owner": "sona-linux",
       "repo": "sona-studio",
-      "rev": "8dc08432b5c51f84bd34b9a3f3c1f309dd07ae0f"
+      "rev": "4d6746042ebebdd4fd4635dfd5d315f4172100cb"
     },
     "sona-virtual-machines": {
-      "lastModified": 1798458728,
-      "narHash": "sha256-209pAlllatadhuYawY+aTeoy6sDhyTuHzfD5+wT83x4=",
+      "lastModified": 1798781673,
+      "narHash": "sha256-vKgLNAPs83liUA+VuU+Mvy0kcezAkldXmCVaBZHz1sA=",
       "owner": "sona-linux",
       "repo": "sona-virtual-machines",
-      "rev": "d925bb1146f40bc41115b833c44f01485f9b2d28"
+      "rev": "fee30b4a150fd6921115aaf1adee839ff4b7b9fe"
     },
     "sonobus": {
       "lastModified": 1798111014,
@@ -166,11 +178,11 @@
       "rev": "28e065171c16b1da461c4f9896728920a9327482"
     },
     "sonobus-window": {
-      "lastModified": 1798111017,
-      "narHash": "sha256-xfgCNgsoqKaxDPZetB42pHUgWjNPqnZXNwJXeEtPrcs=",
+      "lastModified": 1798781679,
+      "narHash": "sha256-Mrykd2EKaOWK9iYnkF9KZOXEJFxA6q//w0eExf5ngJA=",
       "owner": "sona-linux",
       "repo": "sonobus-window",
-      "rev": "3f243eac7dca7494f70fc46109b44115cd090171"
+      "rev": "eb8a67442e49ee6cb24d5b900ca83201b517e1d2"
     },
     "sound-packs": {
       "lastModified": 1797446822,
@@ -201,19 +213,19 @@
       "rev": "93177dfb13bea3359bffc8d9d0593fb1f06c4858"
     },
     "virtual-cables": {
-      "lastModified": 1797634109,
-      "narHash": "sha256-82WY4zyvyh/QSwCtv1TW7zpN0fDQYPAKcMFlmR4qP1U=",
+      "lastModified": 1798781685,
+      "narHash": "sha256-chm14GFSd+3Fg7KpKINwTKcu3DtWik0BNp3zf+mBCsk=",
       "owner": "sona-linux",
       "repo": "virtual-cables",
-      "rev": "afc5a40af2af7a15d0a2cc523975e9d8f8ec9423"
+      "rev": "9550ce8260f2b4cc2a7c4f003cd8fb7bd85782ce"
     }
   },
   "programs": {
     "antigravity-cli": {
-      "rev": "1.6.8-5104490874011648",
+      "rev": "1.6.8-6591656015822848",
       "set": {
-        "build": "5104490874011648",
-        "hash": "sha256-9pmuZw2DrlUF52b/p9ykKpVQq+GwGprJF71DfWsw0a4=",
+        "build": "6591656015822848",
+        "hash": "sha256-AC0bAeRVqNGCh16lBJDMbpsvIiup2/X6+bUEoldywxI=",
         "version": "1.6.8"
       }
     },
@@ -352,6 +364,14 @@
       "set": {
         "hash": "sha256-pIUR22BBJ+ME86TVRHwwqZLJFn+9oKaEWB0/7awqpp4=",
         "version": "1.95.0-20261224.1"
+      }
+    },
+    "nfl-football-4": {
+      "rev": "0e1984e545a8fc4851250fbdc536975f3c5e8a9c",
+      "set": {
+        "hash": "sha256-7iMl8IyibJG88/ovSvf+XkDou3E9OF45TnHJJqzv+/s=",
+        "rev": "0e1984e545a8fc4851250fbdc536975f3c5e8a9c",
+        "version": "1.1.0"
       }
     },
     "open-world": {
