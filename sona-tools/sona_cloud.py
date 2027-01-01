@@ -466,8 +466,10 @@ def let_go(path):
     keeps that file, and nothing else is held up (-z)."""
     for how in ("-u", "-uz"):
         try:
+            # (What is wrong with the second one goes into the log.)
             if subprocess.run(["fusermount3", how, path], stdin=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0:
+                              stderr=subprocess.DEVNULL if how == "-u" else None,
+                              timeout=10).returncode == 0:
                 return
         except (OSError, subprocess.TimeoutExpired):
             pass

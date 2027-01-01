@@ -73,8 +73,24 @@ os.environ.update(HOME=HOME, XDG_CONFIG_HOME=os.path.join(HOME, ".config"), USER
                   PATH=BIN + os.pathsep + os.environ.get("PATH", ""))
 for k in ("RCLONE_CONFIG", "NOTIFY_SOCKET", "SONA_CLOUD_FOLDER"):
     os.environ.pop(k, None)
-MOUNT, UMOUNT = shutil.which("mount"), shutil.which("umount")
-assert MOUNT and UMOUNT, "mount and umount are needed"
+# Opening and closing folders, asked of the kernel itself: the commands mount
+# and umount want to know more about the computer than Nix's sandbox has.
+KERNEL = r'''
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+def open_memory(source, folder):
+    """Open an empty piece of memory at a folder."""
+    if libc.mount(source.encode(), os.fsencode(folder), b"tmpfs", 0, None):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), folder)
+def close_folder(folder, in_use=False):
+    """Close what is open at a folder. "" if that worked, or why not."""
+    if libc.umount2(os.fsencode(folder), 2 if in_use else 0):
+        return os.strerror(ctypes.get_errno())
+    return ""
+'''
+kernel = {}
+exec(KERNEL, kernel)
+open_memory, close_folder = kernel["open_memory"], kernel["close_folder"]
 
 HEAD = r'''#!PYTHON
 # SONA-STANDIN
@@ -84,7 +100,7 @@ name = os.path.basename(sys.argv[0])
 a = sys.argv[1:]
 with open(os.environ["STANDIN_LOG"], "a") as f:
     f.write(json.dumps([name] + a) + "\n")
-'''
+''' + KERNEL
 RCLONE = HEAD + r'''
 # A stand-in for rclone. "rclone mount" opens an empty piece of memory in the
 # folder, and ends when it is closed, as the real one does.
@@ -134,7 +150,7 @@ elif a[:1] == ["mount"]:
         subprocess.run(["fusermount3", "-uz", folder])
         sys.exit(0)
     signal.signal(signal.SIGTERM, end)
-    subprocess.run(["@MOUNT@", "-t", "tmpfs", source, folder], check=True)
+    open_memory(source, folder)
     while there(folder):
         time.sleep(0.05)
 else:
@@ -142,8 +158,9 @@ else:
 '''
 FUSERMOUNT = HEAD + r'''
 # A stand-in for fusermount3: -u closes a folder, -uz also one in use.
-sys.exit(subprocess.run(["@UMOUNT@"] + (["-l"] if "z" in a[0] else []) + [a[1]],
-                        stderr=subprocess.DEVNULL).returncode)
+wrong = close_folder(a[1], "z" in a[0])
+if wrong:
+    sys.exit(f"stand-in fusermount3 {a}: {wrong}")
 '''
 BUSCTL = HEAD + r'''
 # A stand-in for busctl: says what is written into the file "bus".
@@ -214,8 +231,7 @@ for name, text in (("rclone", RCLONE), ("fusermount3", FUSERMOUNT), ("busctl", B
                    ("systemctl", SYSTEMCTL), ("udisksctl", HEAD), ("sudo", HEAD)):
     p = os.path.join(BIN, name)
     with open(p, "w") as f:
-        f.write(text.replace("@UMOUNT@", UMOUNT).replace("@MOUNT@", MOUNT)
-                .replace("PYTHON", sys.executable))
+        f.write(text.replace("PYTHON", sys.executable))
     os.chmod(p, stat.S_IRWXU)
 CLOUD_PY = os.path.join(TOP, "sona-tools", "sona_cloud.py")
 os.environ["SONA_CLOUD_PY"] = CLOUD_PY
@@ -300,7 +316,7 @@ def change(name="box", **more):
 def plug(device, uuid, at):
     """Open a made-up drive at a folder, as the computer does it."""
     os.makedirs(at, exist_ok=True)
-    subprocess.run([MOUNT, "-t", "tmpfs", f"/dev/{device}", at], check=True)
+    open_memory(f"/dev/{device}", at)
     link = os.path.join(DISKS, uuid)
     if not os.path.islink(link):
         os.symlink(f"/dev/{device}", link)
@@ -308,8 +324,7 @@ def plug(device, uuid, at):
 
 def unplug(at, force=False):
     """Close it, as udisks does. True if that worked."""
-    ok = subprocess.run([UMOUNT, *(["-l"] if force else []), at],
-                        stderr=subprocess.DEVNULL).returncode == 0
+    ok = not close_folder(at, force)
     if ok:
         os.rmdir(at)
     return ok
@@ -408,7 +423,7 @@ for d in (f"{HOME}/full/inside", f"{HOME}/mine", f"{HOME}/locked", f"{HOME}/net"
 os.chmod(f"{HOME}/locked", 0o500)
 open(f"{HOME}/a-file", "w").close()
 os.symlink(f"{HOME}/.config", f"{HOME}/sneaky")
-subprocess.run([MOUNT, "-t", "tmpfs", "server:/share", f"{HOME}/net"], check=True)
+open_memory("server:/share", f"{HOME}/net")
 add("other")
 add("third", place="~/third place")
 check(mounted(f"{HOME}/third place", "third"), "a folder can be chosen when adding")
@@ -446,6 +461,7 @@ e = fails(add, "new", way="fast")
 check(e and "needed, keep, small, look" in e, "a way that isn't one is refused", e)
 m.cloud_remove("third")
 m.cloud_remove("other")
+check(not anywhere("third"), "an account that is removed is closed")
 
 # ----- 3. a chosen folder on the computer's own disk, and each way -----
 m.cloud_change("box", {}, "www", log=quiet)
@@ -548,7 +564,7 @@ check(mounted(there), "the account opens on the drive, in a folder made there", 
 check(place_file() == {"way": "keep", "folder": there, "drive": {
     "uuid": "AAAA-1111", "root": "/", "inside": "Cloud/Box", "name": "DISK"}},
       "the drive is kept by its UUID", place_file())
-check(subprocess.run([UMOUNT, f"{MEDIA}/DISK"], capture_output=True).returncode != 0,
+check("busy" in close_folder(f"{MEDIA}/DISK"),
       "(a drive with something open on it can't be closed)")
 
 
@@ -717,7 +733,7 @@ check(cli("close", "nobody")[0] == 1 and cli("dance")[0] == 2, "a slip is answer
 check("sona cloud folder NAME" in " ".join(m.__doc__.split()), "sona help has it")
 
 for path in (f"{MEDIA}/DISK", f"{HOME}/net"):
-    subprocess.run([UMOUNT, "-l", path], capture_output=True)
+    close_folder(path, in_use=True)
 if failures:
     journal()
     print(f"\n{len(failures)} failed: " + "; ".join(failures))

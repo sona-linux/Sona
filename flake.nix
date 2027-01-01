@@ -2534,7 +2534,7 @@
               # drive that comes and goes, and each way it can work
               # (checks/cloud-place-test.py; the drives are made up, in a
               # private view of the files).
-              PATH=$PATH:${pkgs.bubblewrap}/bin:${pkgs.util-linux.mount}/bin \
+              PATH=$PATH:${pkgs.bubblewrap}/bin \
                 python3 ${./checks/cloud-place-test.py} ${sonaTestRoot}
               # After an update, "log out and back in" only when the desktop
               # really changed, not when only its store path moved
