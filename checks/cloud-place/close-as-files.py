@@ -9,7 +9,16 @@ from gi.repository import Gio, GLib
 
 began, loop, wrong = time.monotonic(), GLib.MainLoop(), []
 operation = Gio.MountOperation()
-operation.connect("show-processes", lambda *_: print("in use, for a moment"))
+
+
+def in_use(op, *_):
+    """Files opens its window here. Without one, GIO itself would answer
+    that nobody is there, and give up."""
+    print("in use, for a moment", flush=True)
+    op.stop_emission_by_name("show-processes")
+
+
+operation.connect("show-processes", in_use)
 mount = Gio.File.new_for_path(sys.argv[1]).find_enclosing_mount(None)
 
 

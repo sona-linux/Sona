@@ -4304,8 +4304,8 @@ If the folder is on an external drive:
   which may say for a moment that the drive is in use. Wait two seconds: it
   goes on by itself. If the drive is still there a minute later, the account
   opens again.
-- In KDE, and with udisksctl or umount in a terminal, the drive can be said
-  to be in use. Press "Close the selected account" in Cloud Storage first.
+- In KDE, and in a terminal (udisksctl, umount, gio mount), the drive can be
+  said to be in use. Press "Close the selected account" in Cloud Storage first.
   It stays closed then until you open it again, or log in again.
 - Files you changed that were not uploaded yet when you removed the drive
   are kept in your home folder, and uploaded when the drive is back.
