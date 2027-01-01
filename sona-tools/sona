@@ -18963,7 +18963,8 @@ def run_gui(update=False, tab=None, fix=None):
             "text", "password", "check", "file" or "folder" (a text box with
             a Browse button beside it) or "choice" (a list to pick one from; its value
             is (choices, the one picked now) with choices a list of (id,
-            words)). intro: a few words above the fields, which are also the
+            words)), or "radio" (the same, as buttons of which one is
+            pressed: the arrow keys choose). intro: a few words above the fields, which are also the
             dialog's description for a screen reader. Returns the values, or
             None."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
@@ -18974,6 +18975,13 @@ def run_gui(update=False, tab=None, fix=None):
             grid.set_border_width(8)
             widgets = []
             first = 0
+
+            def enter_is_ok(_w, event):
+                """Enter presses OK, as in the boxes; Space chooses."""
+                if self.plain(event) and Gdk.keyval_name(event.keyval) in ("Return", "KP_Enter"):
+                    d.response(Gtk.ResponseType.OK)
+                    return True
+                return False
             if intro:
                 words = Gtk.Label(label=intro, xalign=0)
                 words.set_line_wrap(True)
@@ -18994,9 +19002,31 @@ def run_gui(update=False, tab=None, fix=None):
                         w.append(ident, words)
                     w.set_active_id(value[1])
                     lab.set_mnemonic_widget(w)
-                    self.name_combo(w, label.replace("_", "").rstrip(":"))
+                    w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
                     grid.attach(lab, 0, i, 1, 1)
                     grid.attach(w, 1, i, 1, 1)
+                elif kind == "radio":
+                    # A drop-down list in a form like this one doesn't let
+                    # Tab go on (checks/manager-no-terminal-test.py).
+                    lab = Gtk.Label.new_with_mnemonic(label)
+                    lab.set_xalign(0)
+                    w = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                    w.choices, button = [], None
+                    for ident, words in value[0]:
+                        button = Gtk.RadioButton.new_with_label_from_widget(button, words)
+                        button.get_accessible().set_name(
+                            label.replace("_", "") + " " + words)
+                        button.set_active(ident == value[1])
+                        button.connect("key-press-event", enter_is_ok)
+                        w.choices.append((ident, button))
+                        w.pack_start(button, False, False, 0)
+                    lab.set_mnemonic_widget(w)
+                    # The letter goes to the one that is chosen, and
+                    # chooses nothing itself.
+                    w.connect("mnemonic-activate", lambda box, _: next(
+                        b for _i, b in box.choices if b.get_active()).grab_focus() or True)
+                    grid.attach(lab, 0, i, 1, 1)
+                    grid.attach(w, 1, i, 2, 1)
                 else:
                     lab = Gtk.Label.new_with_mnemonic(label)
                     lab.set_xalign(0)
@@ -19027,7 +19057,9 @@ def run_gui(update=False, tab=None, fix=None):
                 if d.run() != Gtk.ResponseType.OK:
                     d.destroy()
                     return None
-                values = [w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
+                values = [next(i for i, b in w.choices if b.get_active())
+                          if isinstance(w, Gtk.Box)
+                          else w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
                           else w.get_active() if isinstance(w, Gtk.CheckButton)
                           else w.get_text() for w in widgets]
                 problem = check(values) if check else None
@@ -24491,7 +24523,7 @@ def run_gui(update=False, tab=None, fix=None):
             now = cloud_choice(name) if name else {"way": "needed", "folder": ""}
             return [(CLOUD_PLACE_QUESTION, "folder",
                      cloud_place(name) if now["folder"] else ""),
-                    (CLOUD_WAY_QUESTION, "choice",
+                    (CLOUD_WAY_QUESTION, "radio",
                      ([(way, f"{label}: {means}") for way, label, means in cloud_places().WAYS],
                       now["way"]))]
 

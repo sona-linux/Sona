@@ -4261,7 +4261,8 @@ address, user name and password. Password boxes start empty: leave one
 empty to keep the password saved. "Forget the saved password and
 passphrase" is for changing to signing in with a key file only.
 
-Every kind of account has "Start in which folder". Over SFTP an account
+Every kind of account has "Start in which folder". That is a folder inside
+the account, not one on this computer. Over SFTP an account
 starts in the home folder of the user it signs in as (for root that is
 /root), and you can't go above it. Type / to see the whole other
 computer, or a folder such as /home or /var/www to start there. For
@@ -4274,6 +4275,75 @@ The new settings are tried before they are saved. If they don't work
 (the password is refused, or the folder isn't there), the account is
 left exactly as it was, and Sona Manager says why. The start folder is
 kept in ~/.config/sona/cloud/NAME.env.
+
+
+Choosing where a cloud account shows up, and how it works
+---------------------------------------------------------
+
+An account shows up as a folder in Cloud, in your home folder, unless you
+choose something else. "Add a cloud account" and "Change the selected
+account" in Sona Manager, Cloud Storage, have two boxes for it. Accounts
+you have already stay as they are until you change these.
+
+"Folder on this computer where it shows up" (Alt+F) is any empty folder you
+like, also on an external drive. Type it, or press Browse. A folder that
+isn't there yet is made for you. Leave the box empty for the Cloud folder.
+Only the folder is on the drive: the files stay in the account, and the
+drive doesn't fill up with them.
+
+If the folder is on an external drive:
+
+- While the drive is not plugged in, the account waits. Nothing is made or
+  kept in its place on this computer. The line of the account in Cloud
+  Storage says which drive it waits for.
+- When you plug the drive in, the account shows up by itself. Sona knows
+  the drive by its own number (its UUID), so it is found under another name
+  too, and another drive with the same name is not taken for it. After you
+  erase and format a drive it has a new number: choose the folder again.
+- "Safely remove", on the Desktop and in Files, closes the account first. If
+  the drive is still there a minute later, the account opens again.
+- In KDE, and with udisksctl or umount in a terminal, the drive can be said
+  to be in use. Press "Close the selected account" in Cloud Storage first.
+- Files you changed that were not uploaded yet when you removed the drive
+  are kept in your home folder, and uploaded when the drive is back.
+
+Sona Manager says why when a folder can't be used: one that is not empty,
+your home folder or the Cloud folder itself, a folder of the system or of a
+program's settings, one inside another account's folder, one you can't write
+in, a whole drive instead of a folder on it, or a network folder.
+
+"How it works" (Alt+H) is one of these:
+
+- Open files when needed. What it always did: a file comes from the account
+  when you open it, and is kept here for an hour after you last used it.
+- Keep what I used on this computer. Files you opened are kept for 90 days
+  after you last used them, so they open quickly again. This takes more
+  space in your home folder. When less than 10 GB is free, those used
+  longest ago go first.
+- Save space. Files are kept for five minutes, 500 MB at most. A bigger file
+  takes its own size while it is open.
+- Look, don't change. You can open and copy files, but nothing in the
+  account can be changed, added or deleted from this computer.
+
+With each of them you need the internet to open the folder. None of them is
+a full copy of the account on your disk.
+
+"Close the selected account" closes an account's folder for now. Open the
+selected account, or your next login, opens it again.
+
+In a terminal:
+
+  sona cloud                        lists your accounts
+  sona cloud folder NAME FOLDER     where it shows up on this computer
+  sona cloud folder NAME cloud      back to the Cloud folder
+  sona cloud way NAME WAY           needed, keep, small or look
+  sona cloud close NAME             closes its folder
+  sona cloud open NAME              opens it again
+
+These choices are kept in ~/.config/sona/cloud/NAME.place.json. Back up my
+files leaves out a cloud account that shows up in one of your folders, as it
+always left out the Cloud folder. If you remove an account, the folder you
+chose for it stays, empty.
 
 
 Sync Desk: using Dropbox

@@ -770,6 +770,11 @@ try:
         way_box + "Open files when needed: kept here for an hour after you last used them",
         "Cancel", "Add"], "Tab goes through every box and button of the form, by name",
         repr(names))
+    key("Tab")
+    check(name_of(last_focus()).startswith("Name for"), "and from Add back to the name",
+          last_focus())
+    key("Tab")
+    xdo("type", "--delay", "20", "https://cloud.example/dav")
     key("alt+f")
     check(name_of(last_focus()) == folder_box, "Alt+F goes to the folder on this computer",
           last_focus())
@@ -788,8 +793,6 @@ try:
     check(name_of(last_focus()).startswith(way_box), "Alt+H goes to how it works", last_focus())
     for _ in range(3):
         key("Down")
-    key("Tab")
-    key("shift+Tab")
     check(name_of(last_focus()) == way_box + "Look, don't change: nothing in the account can be "
           "changed or deleted from here", "Down chooses Look, don't change, and it is read",
           last_focus())
@@ -821,7 +824,10 @@ try:
     key("ctrl+a")
     key("BackSpace")
     key("alt+h")
-    key("Home")
+    check("Look, don't change" in name_of(last_focus()), "Alt+H goes to the way it has now",
+          last_focus())
+    for _ in range(3):
+        key("Up")
     mark = len(log())
     key("alt+s")
     check(wait(lambda: f"--user start sona-cloud@{web}.service" in calls()

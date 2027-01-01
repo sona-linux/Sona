@@ -687,6 +687,49 @@
             };
             testScript = builtins.readFile ./checks/file-systems-test.py;
           };
+          # Cloud accounts in a folder on a USB stick that comes and goes, on a
+          # whole Sona in a virtual machine nobody sees, with the real rclone
+          # and folders of the machine for accounts
+          # (checks/cloud-place-vm-test.py). By hand:
+          #     nix build -L .#sona-cloud-place-test
+          sona-cloud-place-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-cloud-place";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testMachine ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              # The stick, removable as a real one is; the test makes its file.
+              virtualisation.qemu.options = [
+                "-device qemu-xhci,id=usb"
+                "-drive if=none,id=stick,format=raw,file=stick.img"
+                "-device usb-storage,bus=usb.0,drive=stick,removable=on,id=stickdev"
+              ];
+              environment.systemPackages = [
+                # Run a command as the logged-in person: sona-test-as 'COMMAND'
+                # (sona-vm-test above says more).
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+              ];
+            };
+            testScript = builtins.readFile ./checks/cloud-place-vm-test.py;
+          };
           # The same, all of it, on Ubuntu's signed kernel, which a computer
           # with Secure Boot has: its drivers for sound, screens and USB
           # sticks are others. (sona-secure-boot-test is for how that starts.)
