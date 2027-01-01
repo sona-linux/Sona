@@ -49,7 +49,13 @@ with open(game, "w") as f:
 os.chmod(game, 0o755)
 with open(os.path.join(APPS, "space-game.desktop"), "w") as f:
     f.write("[Desktop Entry]\nType=Application\nName=Space Game\nComment=A game\n"
-            f"Exec={game}\nCategories=Game;\n")
+            f"Exec={game}\nCategories=Game;\nActions=practice;\n\n"
+            f"[Desktop Action practice]\nName=Practice Flight\nExec={game}\n")
+# A terminal that writes down where it was opened.
+with open(os.path.join(BIN, "mate-terminal"), "w") as f:
+    f.write(f"#!{sys.executable}\nimport sys\nopen({STARTED!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
+os.chmod(os.path.join(BIN, "mate-terminal"), 0o755)
+os.makedirs(os.path.join(HOME, "Music"), exist_ok=True)
 
 PATH = BIN + ":" + os.path.dirname(sys.executable)
 if shutil.which("spd-say", path=PATH) != spd_say:
@@ -174,6 +180,22 @@ try:
         for name, key in KEYS:
             check(try_key(args, to_program, key),
                   f"in {where}, {name} opens the program's own menu, and O there opens it")
+
+    # What the program offers itself (Practice Flight: P), and a place.
+    check(not try_key([], classic, None, "p"), "on a program, P alone starts nothing")
+    check(try_key([], classic, "shift+F10", "p"),
+          "a program's own action (Practice Flight) is in its menu, and starts")
+
+    def music():
+        # Programs, Settings, Places; in it Home Folder, then the one folder there is.
+        for name in ("Down", "Down", "Right", "Down"):
+            xdo("key", name)
+
+    check(try_key([], music, "shift+F10", "t",
+                  lambda: read(STARTED) == f"--working-directory={HOME}/Music\n"),
+          "Places, Music: Terminal here opens one in that folder",
+          read(STARTED) + subprocess.run([sys.executable, "-I", "-B", MENU, "--places"], env=env,
+                                         capture_output=True, text=True).stdout)
 
     # The folders of the menu: Programs, and a group in it.
     for what, go, letter, title in (

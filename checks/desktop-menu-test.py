@@ -21,6 +21,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -92,7 +93,33 @@ with open(os.path.join(WORK, "share", "applications", "browser.desktop"), "w") a
             "MimeType=x-scheme-handler/https;\n")
 with open(os.path.join(WORK, "share", "applications", "mimeapps.list"), "w") as f:
     f.write("[Default Applications]\nx-scheme-handler/https=browser.desktop\n")
-for name in ("web", "engrampa", "mate-terminal", "sona", "sona-session", "sona-menu", "spd-say"):
+# Programs for music and text, and the tools that make something of a file:
+# stand-ins that write down how they were started, and make what is asked.
+for ident, name, command, kinds, more in (
+        ("player", "Player", "player %F", "audio/mpeg;audio/flac;video/mp4;", ""),
+        ("second", "Second Player", "second %F", "audio/mpeg;", ""), ("writer", "Writer", "writer %F", "text/plain;", "")):
+    with open(os.path.join(WORK, "share", "applications", ident + ".desktop"), "w") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={command}\nMimeType={kinds}\n{more}")
+if os.path.exists("/nix/var/nix/profiles/system") and not os.environ.get("NIX_BUILD_TOP"):
+    # GLib reads the system's own programs from there, whatever it is told
+    # (LESSONS.md, section 4): the real music player would start.
+    sys.exit("Run this as the desktop-menu check, in Nix's sandbox, not on a Sona computer.")
+with open(os.path.join(WORK, "share", "applications", "mimeapps.list"), "a") as f:
+    f.write("audio/mpeg=player.desktop\nvideo/mp4=player.desktop\ntext/plain=writer.desktop\n")
+with open(os.path.join(WORK, "share", "applications", "mimeinfo.cache"), "w") as f:
+    # What update-desktop-database makes: which programs are for which kind.
+    f.write("[MIME Cache]\naudio/mpeg=player.desktop;second.desktop;\nvideo/mp4=player.desktop;\n"
+            "text/plain=writer.desktop;\n")
+for name, does in (("tesseract", "print('Exit to the left\\n\\nMind the step')"),
+                   ("pdftotext", "open(sys.argv[-1], 'w').write('' if 'scan' in sys.argv[-2] else 'page one')"),
+                   ("ffmpeg", "sys.exit('Stream map matches no streams.\\nInvalid argument') if 'silent' in ' '.join(sys.argv) else "
+                              "open(sys.argv[-1], 'w').write('sound')"),
+                   ("lpstat", "print('system default destination: Kitchen')"), ("lp", "pass")):
+    with open(os.path.join(BIN, name), "w") as f:
+        f.write(f"#!{sys.executable}\nimport sys\nopen({STARTED!r}, 'a').write({name!r} + ' ' + ' '.join("
+                f"sys.argv[1:]) + '\\n') if {name!r} != 'lpstat' else None\n{does}\n")
+    os.chmod(os.path.join(BIN, name), 0o755)
+for name in ("player", "second", "writer", "web", "engrampa", "mate-terminal", "sona", "sona-session", "sona-menu", "spd-say"):
     with open(os.path.join(BIN, name), "w") as f:
         f.write(f"#!{sys.executable}\nimport sys\nopen({STARTED!r}, 'a').write("
                 f"{name!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n")
@@ -276,7 +303,8 @@ try:
     def letters(menu):
         tops = [ln for ln in menu if not ln.startswith(" ")]
         found = [ln[ln.index("_") + 1].lower() for ln in tops if "_" in ln]
-        return len(found) == len(set(found)) == len(tops), found
+        must = [ln for ln in tops if not ln.replace("_", "").startswith("Open with ")]
+        return len(found) == len(set(found)) and all("_" in ln for ln in must), found
     plain = lambda menu: [ln.replace("_", "") for ln in menu]  # noqa: E731
     for name, has, lacks in (
             ("apple", ("Cut", "Copy", "Open With...", "Compress (zip)...", "Rename", "Properties"),
@@ -290,6 +318,81 @@ try:
               and not any(x in words for x in lacks), f"the menu of {name} has what can be done with it", (on, words))
         check(letters(menu)[0], f"the menu of {name}: each line has a letter of its own", letters(menu)[1])
     check(any("Empty Trash" in w for w in plain(menu_of("Trash")[1])), "the trash can be emptied from its menu")
+
+    # ----- what fits the kind of file -----
+    for name, text in (("song.mp3", "ID3"), ("film.mp4", "film"), ("silent film.mp4", "film"), ("page.pdf", "%PDF-1.4"),
+                       ("scan.pdf", "%PDF-1.4"), ("run me.sh", "#!/bin/sh\n"), ("sign.png", "\x89PNG")):
+        with open(os.path.join(DESK, name), "w", encoding="latin-1") as f:
+            f.write(text)
+    os.chmod(os.path.join(DESK, "run me.sh"), 0o755)
+    os.makedirs(os.path.join(DESK, "Album", "two"))
+    for name in ("b.mp3", "A.mp3", "two/c.flac", "cover.jpg", "list.m3u"):
+        open(os.path.join(DESK, "Album", name), "w").close()
+    time.sleep(1.5)
+    extra = ("Open with Second Player", "Open with Player", "Look for words in it", "Make a text file of it",
+             "Save just the sound", "Print...", "Run in a terminal", "Play the music in it (3 things)")
+    for name, want in (("song", ("Open with Second Player",)), ("film", ("Save just the sound",)),
+                       ("page", ("Make a text file of it", "Print...")), ("sign", ("Look for words in it", "Print...")),
+                       ("run me", ("Run in a terminal",)), ("Album", ("Play the music in it (3 things)",)),
+                       ("apple", ("Print...",)), ("Letters", ()), ("music", ())):
+        on, menu = menu_of(name)
+        words = plain(menu)
+        got = {w for w in words if w in extra}
+        check(set(want) <= got and len(got - set(want)) <= 1 and words[0] == "Open",
+              f"{name}: the menu fits it", (sorted(got), words[:6]))
+        check(letters(menu)[0], f"{name}: no letter twice", letters(menu)[1])
+
+    def began(what):
+        return wait(lambda: what in read(STARTED).splitlines())
+    line("Album")
+    key("Menu", "l")
+    check(began(f"player {DESK}/Album/A.mp3 {DESK}/Album/b.mp3 {DESK}/Album/two/c.flac"),
+          "Play the music: all of it, in order, and nothing else", read(STARTED))
+    line("film")
+    key("Menu", "v")
+    check(wait(lambda: read(DESK + "/film.mp3") == "sound") and wait(lambda: "Made film.mp3." in said()),
+          "Save just the sound makes the file and says so", (here(), said()[-2:]))
+    line("silent")
+    key("Menu", "v")
+    check(wait(lambda: "Couldn't make a sound file: there is no sound in it" in said()) and "silent film.mp3" not in here(),
+          "a film without sound: said, and nothing is left", (said()[-2:], here()))
+    line("page")
+    key("Menu", "l")
+    check(wait(lambda: read(DESK + "/page.txt") == "page one"), "a PDF becomes a text file", here())
+    line("scan")
+    key("Menu", "l")
+    check(wait(lambda: any("picture of a page" in t for t in said())) and "scan.txt" not in here(),
+          "a PDF without words says so", said()[-2:])
+    line("sign")
+    key("Menu", "l")
+    wid = wait(lambda: xdo("search", "--onlyvisible", "--name", "^Words in the picture$"))
+    check(wid, "the words in a picture are shown in a window")
+    if wid:
+        xdo("windowfocus", "--sync", wid[-1])
+        key("Escape")
+        time.sleep(0.3)
+        xdo("windowfocus", "--sync", window[-1])
+    line("page.pdf")
+    key("Menu", "r")
+    wid = wait(lambda: xdo("search", "--onlyvisible", "--name", "^Print$"))
+    check(wid and "lp -d" not in read(STARTED), "Print asks first")
+    if wid:
+        xdo("windowfocus", "--sync", wid[-1])
+        key("Return")
+        time.sleep(0.3)
+        xdo("windowfocus", "--sync", window[-1])
+    check(began(f"lp -d Kitchen -- {DESK}/page.pdf"), "and then prints on the usual printer", read(STARTED))
+    line("run me")
+    key("Menu", "l")
+    check(began(f"mate-terminal -- {DESK}/run me.sh"), "a script runs in a terminal", read(STARTED))
+    check(not [n for n in here() if n.startswith(".")], "nothing half made is left behind", here())
+    for name in ("song.mp3", "film.mp4", "film.mp3", "silent film.mp4", "page.pdf", "page.txt", "scan.pdf", "run me.sh",
+                 "sign.png"):
+        if os.path.exists(os.path.join(DESK, name)):
+            os.unlink(os.path.join(DESK, name))
+    shutil.rmtree(os.path.join(DESK, "Album"))
+    os.unlink(STARTED)
+    time.sleep(1.5)
 
     # Letters, and that the next key works at once.
     def on():

@@ -1175,6 +1175,12 @@ sessions has "Sona desktop" and "MATE" too.
   page, a file or a folder), Sort by (name, date, size or
   kind), a terminal there, Sona Manager, and "Shut down, restart or log
   out".
+  After Open come the lines that fit the kind of file: the other
+  programs made for it (Open with ...); Play the music in it for a folder
+  with music; Save just the sound for a film; Make a text file of it for
+  a PDF; Look for words in it for a picture (English); Print, when a
+  printer is set up; and Run in a terminal for a script. What is made is
+  a new file beside the old one, which stays as it was.
   Control+C, Control+X and Control+V copy, cut and paste, also from and
   to Files; a file that is there already is never written over, the new
   one is called "(copy)". Control+Shift+N makes a folder, Alt+Enter shows

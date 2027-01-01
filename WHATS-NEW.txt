@@ -21,6 +21,16 @@ January 1, 2027
   selected account. In a terminal: sona cloud. Nothing changes for accounts
   you have already: they stay in the Cloud folder and work as before, until
   you change them.
+- The menus know what they are on. On the Desktop, the Menu key on a file
+  now has, right after Open, what fits that kind of file: the other
+  programs made for it; Play the music in it, on a folder; Save just the
+  sound, of a film; Make a text file of it, of a PDF; Look for words in
+  it, in a picture; Print; and Run in a terminal, for a script. A new file
+  is made beside the old one, which is not changed.
+  In the Main Menu, the Menu key on a program has what the program itself
+  offers, such as New Window or New Incognito Window in Google Chrome. On a
+  place, such as Music or a USB drive, it has Terminal here and Free space.
+  Nothing else in the menus has moved.
 - The Desktop (Super+D) has a real menu now. Press the Menu key or
   Shift+F10 on a file or folder: Open With, Cut, Copy, Paste, Send to a
   USB drive, Compress or Extract, and Properties are there, next to Rename

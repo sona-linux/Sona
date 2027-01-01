@@ -309,6 +309,34 @@ def places(home=None, with_drives=True):
     return out
 
 
+def place_folder(command):
+    """The folder a place opens, if it is one on this computer."""
+    from urllib.parse import unquote, urlparse
+    where = command[-1]
+    if where.startswith("file://"):
+        where = unquote(urlparse(where).path)
+    return where if os.path.isabs(where) and os.path.isdir(where) else None
+
+
+def own_actions(item, most=4):
+    """What a program's menu entry offers besides opening it: [(id, name)]."""
+    try:
+        return [(a, item.app.get_action_name(a)) for a in item.app.list_actions()
+                if item.app.get_action_name(a)][:most]
+    except AttributeError:
+        return []
+
+
+def letter(name, taken):
+    """name with the first letter underlined that no other line has."""
+    name = name.replace("_", "__")
+    for n, c in enumerate(name):
+        if c.isalnum() and c.lower() not in taken:
+            taken.add(c.lower())
+            return name[:n] + "_" + name[n:]
+    return name
+
+
 class Item:
     """One line of the menu. id and filename are the program's .desktop file
     (its name, as XDG names it, and where the one in use is); entries that
@@ -1813,6 +1841,11 @@ def run_gui(argv):
             if item is not None:
                 where = info[1]
                 add(ctx, "_Open", self.act_open)
+                # What the program itself offers (a new window, a private
+                # window, a new message), as its menu entry says.
+                taken = set("o" + ("c" if nvidia_offload() else "") + "reuwtdhlngsm")
+                for action, name in own_actions(item):
+                    add(ctx, letter(name, taken), self.act_own, action)
                 if nvidia_offload():
                     add(ctx, "Open on the NVIDIA _card", self.act_open_nvidia)
                 add(ctx, "_Rename...", self.act_rename, key=Gdk.KEY_F2)
@@ -1849,6 +1882,14 @@ def run_gui(argv):
                 if custom:
                     add(ctx, "_Delete group...", self.act_delete_group, key=Gdk.KEY_Delete)
             else:
+                command = dict(p for p in self.places if p).get(info[1]) if kind == "place" else None
+                if command:
+                    add(ctx, "_Open", self.act_place, command)
+                    if place_folder(command):
+                        add(ctx, "_Terminal here", self.act_place,
+                            ["mate-terminal", "--working-directory=" + place_folder(command)])
+                        add(ctx, "_Free space", self.act_space, place_folder(command))
+                    ctx.append(Gtk.SeparatorMenuItem())
                 add(ctx, "_New program entry...", self.act_new, key=Gdk.KEY_n,
                     mods=Gdk.ModifierType.CONTROL_MASK)
             add(ctx, "New _group...", self.act_new_group)
@@ -2077,6 +2118,30 @@ def run_gui(argv):
             self.busy = False
             if item is not None:
                 self.start(item)
+
+        def act_own(self, info, action):
+            """One of the program's own actions, such as New Window."""
+            item = self.item_of(info)
+            self.editing = False
+            self.busy = False
+            if item is not None:
+                self.close()
+                self.anchor.hide()
+                item.app.launch_action(action, Gdk.Display.get_default().get_app_launch_context())
+
+        def act_place(self, info, command):
+            self.editing = False
+            self.busy = False
+            self.start(Item(info[1], command=command))
+
+        def act_space(self, info, folder):
+            try:
+                space = shutil.disk_usage(folder)
+                text = (f"{info[1]}: {GLib.format_size(space.free)} free "
+                        f"of {GLib.format_size(space.total)}.")
+            except OSError as e:
+                text = f"The free space can't be read: {e.strerror}."
+            self.finish(info, text)
 
         def act_open_nvidia(self, info):
             """Open on the NVIDIA card: the program draws on a laptop's NVIDIA

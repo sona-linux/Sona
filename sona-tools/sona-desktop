@@ -247,6 +247,64 @@ def write_shortcut(path, source=None, **words):
     os.replace(path + ".new", path)
 
 
+# ----- what fits the kind of file -----
+
+def music_in(folder, most=1000):
+    """The sound files in a folder and the folders in it, in order. Only a
+    first look is taken (most files), so that a large drive is no wait."""
+    found, seen = [], 0
+    for where, folders, files in os.walk(folder):
+        folders.sort(key=str.lower)
+        for name in sorted(files, key=str.lower):
+            seen += 1
+            if (Gio.content_type_guess(name, None)[0] or "").startswith("audio/") and \
+                    not name.lower().endswith((".m3u", ".m3u8", ".pls")):
+                found.append(os.path.join(where, name))
+            if seen >= most:
+                return found
+    return found
+
+
+def runs(path):
+    """Whether a file is a program or a script that may be started: marked
+    so, and beginning as one does (on a USB drive every file is marked)."""
+    try:
+        with open(path, "rb") as f:
+            return os.access(path, os.X_OK) and f.read(4)[:4].startswith((b"#!", b"\x7fELF"))
+    except OSError:
+        return False
+
+
+def other_programs(kind, most=3):
+    """The programs made for this kind of file, but for the one that Open
+    starts: [(name, app)]."""
+    usual = Gio.AppInfo.get_default_for_type(kind, False)
+    names, out = {usual.get_display_name()} if usual else set(), []
+    for app in Gio.AppInfo.get_recommended_for_type(kind):
+        name = app.get_display_name()
+        if name not in names and app.should_show():
+            names.add(name)
+            out.append((name, app))
+    return out[:most]
+
+
+def with_letters(entries):
+    """Gives each line without an underlined letter (the programs to open a
+    file with) one that no other line has, if its name has such a letter."""
+    taken = {e[0][e[0].index("_") + 1].lower() for e in entries
+             if e and "_" in e[0].replace("__", "")}
+    out = []
+    for entry in entries:
+        if entry and "_" not in entry[0].replace("__", ""):
+            for n, c in enumerate(entry[0]):
+                if c.isalnum() and c.lower() not in taken and entry[0][n - 1:n] != "_":
+                    taken.add(c.lower())
+                    entry = (entry[0][:n] + "_" + entry[0][n:], *entry[1:])
+                    break
+        out.append(entry)
+    return out
+
+
 def load_sort():
     try:
         with open(SETTINGS) as f:
@@ -426,6 +484,9 @@ class Desktop(Gtk.Window):
         self.filling = 0
         self.sort = load_sort()
         self.working = False      # files are being copied or moved
+        self.printer = None
+        self.look_for_printer()
+        GLib.timeout_add_seconds(600, self.look_for_printer)
         self.holding = None       # ("copy" or "cut", addresses) given to the clipboard
         self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         # The view hands the files over when a program asks for them.
@@ -1088,6 +1149,149 @@ class Desktop(Gtk.Window):
         except GLib.Error as e:
             self.say(f"Couldn't open {row[0]}: {e.message}")
 
+    def fitting(self, path):
+        """The lines that fit this kind of file, after Open. Only what works
+        on this computer is offered. (Their letters are free in every menu:
+        L, R and V.)"""
+        if os.path.isdir(path):
+            songs = music_in(path)
+            return [(f"P_lay the music in it ({things(len(songs))})",
+                     lambda: self.play_all(path))] if songs else []
+        kind = Gio.content_type_guess(path, None)[0] or ""
+        try:
+            kind = Gio.File.new_for_path(path).query_info(
+                "standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type() or kind
+        except GLib.Error:
+            pass
+        out = [(f"Open with {name}".replace("_", "__"), lambda a=app: self.open_in(a, path))
+               for name, app in other_programs(kind)]
+        if kind.startswith("image/") and shutil.which("tesseract"):
+            out.append(("_Look for words in it", lambda: self.words_in(path)))
+        if kind == "application/pdf" and shutil.which("pdftotext"):
+            out.append(("Make a text fi_le of it", lambda: self.turn(
+                path, ".txt", "a text file", lambda target: ["pdftotext", "-enc", "UTF-8", path, target])))
+        if kind.startswith("video/") and shutil.which("ffmpeg"):
+            out.append(("Sa_ve just the sound", lambda: self.turn(
+                path, ".mp3", "a sound file", lambda target: [
+                    "ffmpeg", "-nostdin", "-v", "error", "-i", path, "-vn", "-map", "0:a:0",
+                    "-c:a", "libmp3lame", "-q:a", "2", target])))
+        if self.printer and (kind == "application/pdf" or kind.startswith(("text/", "image/"))):
+            out.append(("P_rint...", lambda: self.print_file(path)))
+        if runs(path):
+            out.append(("Run in a termina_l", lambda: self.start("mate-terminal", "--", path)))
+        return out
+
+    def open_in(self, app, path):
+        try:
+            app.launch([Gio.File.new_for_path(path)], None)
+        except GLib.Error as e:
+            self.say(f"Couldn't open it: {e.message}")
+
+    def play_all(self, folder):
+        songs = music_in(folder)
+        app = Gio.AppInfo.get_default_for_type(Gio.content_type_guess(songs[0], None)[0], False) if songs else None
+        if app is None:
+            self.say("No program is chosen for music. Choose one in Sona Manager, Default Programs.")
+            return
+        try:
+            app.launch([Gio.File.new_for_path(p) for p in songs], None)
+        except GLib.Error as e:
+            self.say(f"Couldn't play it: {e.message}")
+            return
+        self.say(f"Playing {things(len(songs))} with {app.get_display_name()}.")
+
+    def look_for_printer(self):
+        """Asked at the start and now and then, not when the menu opens: the
+        printing service may take its time."""
+        def ask():
+            try:
+                said = subprocess.run(["lpstat", "-d"], capture_output=True, text=True, timeout=10,
+                                      env=dict(os.environ, LC_ALL="C")).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                said = ""
+            _, found, name = said.strip().partition("destination: ")
+            self.printer = name if found else None
+        threading.Thread(target=ask, daemon=True).start()
+        return True
+
+    def print_file(self, path):
+        name = os.path.basename(path)
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, title="Print",
+                                   message_type=Gtk.MessageType.QUESTION,
+                                   text=f"Print {name} on {self.printer}?")
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Print", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer == Gtk.ResponseType.OK:
+            self.in_the_back(["lp", "-d", self.printer, "--", path],
+                             lambda _said: self.say(f"{name} is sent to the printer."), "print it")
+
+    def in_the_back(self, command, done, what):
+        """Run a command without keeping the Desktop busy; done gets what it
+        said, or the person is told that it couldn't (what)."""
+        def work():
+            try:
+                got = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                     errors="replace", timeout=3600)
+                trouble = None if got.returncode == 0 else \
+                    "there is no sound in it" if "matches no streams" in got.stderr else \
+                    (got.stderr.strip().splitlines() or ["no reason was given"])[-1][:200]
+            except (OSError, subprocess.TimeoutExpired) as e:
+                got, trouble = None, why(e)
+            GLib.idle_add(lambda: (done(got.stdout) if trouble is None else
+                                   self.say(f"Couldn't {what}: {trouble}")) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def turn(self, path, ending, what, command):
+        """Make another file out of this one, beside it, under a free name."""
+        folder = os.path.dirname(path)
+        name = os.path.splitext(os.path.basename(path))[0] + ending
+        part = os.path.join(folder, f".{name}.part{ending}")
+        self.say(f"Making {what}. This can take a while.")
+
+        def done(_said):
+            if ending == ".txt":
+                with open(part, encoding="utf-8", errors="replace") as f:
+                    if not f.read().strip():
+                        remove_one(part)
+                        self.say("There are no words in it that can be read. It may be a picture of a page.")
+                        return
+            target = free_name(folder, name)
+            os.rename(part, target)
+            self.fill()
+            self.go_to(target)
+            self.say(f"Made {os.path.basename(target)}.")
+        remove_one(part)
+        self.in_the_back(command(part), done, f"make {what}")
+
+    def words_in(self, path):
+        self.say("Reading the words in the picture.")
+
+        def done(said):
+            words = "\n".join(ln for ln in said.splitlines() if ln.strip())
+            if words:
+                self.show_text("Words in the picture", words)
+            else:
+                self.say("No words were found in the picture.")
+        self.in_the_back(["tesseract", path, "stdout", "-l", "eng"], done, "read it")
+
+    def show_text(self, title, text):
+        dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, default_width=640, default_height=420)
+        dialog.add_button("_Close", Gtk.ResponseType.CLOSE)
+        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD, accepts_tab=False)
+        view.get_accessible().set_name(title)
+        view.get_buffer().set_text(text)
+        view.get_buffer().place_cursor(view.get_buffer().get_start_iter())
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.add(view)
+        dialog.get_content_area().add(scroll)
+        view.grab_focus()
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
     def compress(self):
         self.start("engrampa", "--add", os.path.realpath(self.file()[1]))
 
@@ -1269,6 +1473,7 @@ class Desktop(Gtk.Window):
             drives = [(name.rsplit(", ", 1)[0].replace("_", "__"), lambda u=where[len(DRIVE):]: self.send_to(u))
                       for name, where in self.drive_rows()]
             plain = not what.endswith(".desktop")
+            entries += self.fitting(what) if plain else []
             entries += [("Open Wit_h...", self.open_with)] if plain else []
             entries += [None, ("C_ut", self.cut, Gdk.KEY_x, control),
                         ("_Copy", self.copy, Gdk.KEY_c, control), *paste]
@@ -1295,7 +1500,7 @@ class Desktop(Gtk.Window):
                     ("Sona Mana_ger: settings and programs", lambda: self.start("sona")),
                     ("Read the Desktop _again", self.fill, Gdk.KEY_F5, 0), None,
                     ("_Shut down, restart or log out", self.leave)]
-        return self.fill_menu(Gtk.Menu(), entries)
+        return self.fill_menu(Gtk.Menu(), with_letters(entries))
 
     def fill_menu(self, menu, entries):
         for entry in entries:
