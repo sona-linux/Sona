@@ -4263,8 +4263,9 @@ In Sona Manager, Cloud Storage, "Change the selected account" opens the
 settings of the account selected in the list. For another computer over
 SFTP (SSH) that is its address, port, user name, password, key file and
 the key file's passphrase; for Nextcloud and other WebDAV servers, the
-address, user name and password. Password boxes start empty: leave one
-empty to keep the password saved. "Forget the saved password and
+address, user name and password; for an FTP server, its address, port,
+user name, password and how it is protected. Password boxes start empty:
+leave one empty to keep the password saved. "Forget the saved password and
 passphrase" is for changing to signing in with a key file only.
 
 Every kind of account has "Start in which folder". That is a folder inside
@@ -4281,6 +4282,33 @@ The new settings are tried before they are saved. If they don't work
 (the password is refused, or the folder isn't there), the account is
 left exactly as it was, and Sona Manager says why. The start folder is
 kept in ~/.config/sona/cloud/NAME.env.
+
+
+An FTP server as a cloud account
+--------------------------------
+
+"Add a cloud account" has "FTP server" too, for a web site or a server that
+has no SFTP. It asks for the server's name or address, the port, your user
+name and your password. For a server that lets everybody in, the user name
+is often anonymous, with your email address as the password. If the same
+server has SFTP as well, that is the better choice: it is always protected.
+
+"How it is protected" (Alt+P) is one of these:
+
+- Protected (FTPS), if the server has it. This is chosen unless you change
+  it. Your password and your files can't be read by others on the way.
+- Protected from the start (FTPS, port 990). Some older servers want this.
+  The port becomes 990, unless you typed another one than 21.
+- Not protected: others on the way can read the password, and your files.
+  Use it only for a server that has nothing better, and never with a
+  password you use somewhere else.
+
+Sona never goes on without protection by itself. If the server has no
+protection, or its certificate can't be trusted, Sona says so, doesn't send
+your password, and adds nothing. There is no switch to accept a bad
+certificate: ask the people who run the server to mend it. The password is
+kept like those of the other accounts, in rclone's settings file, which
+only you can read.
 
 
 Choosing where a cloud account shows up, and how it works

@@ -283,7 +283,7 @@ MANAGER_TOPICS = [
     ("network", "Network",
      "network wifi wi-fi internet ethernet wired connection hotspot vpn tailscale ip address"),
     ("cloud", "Cloud Folders",
-     "cloud folders google drive dropbox onedrive nextcloud rclone sync external drive"),
+     "cloud folders google drive dropbox onedrive nextcloud ftp sftp rclone sync external drive"),
     ("accounts", "Accounts",
      "accounts users user password change password add user admin administrator auto login autologin"),
     ("family", "Family", "family kids children child parent screen reader play mode"),
@@ -4388,6 +4388,19 @@ CLOUD_KINDS = [
       ("pass", "Password (leave empty if you sign in with a key file):", "password"),
       ("key_file", "SSH key file (leave empty if you sign in with a password):", "file"),
       ("key_file_pass", "Passphrase of the key file, if it has one:", "password")]),
+    ("ftp", "FTP server",
+     [("host", "Server name or address:", "text"),
+      ("port", "Port (leave it at 21 unless the server uses another one):", "text", "21"),
+      ("user", "User name:", "text"), ("pass", "Password:", "password"),
+      ("protection", "How it is _protected:", "radio", "explicit")]),
+]
+# How the way to an FTP server is protected. Nothing is ever sent to it
+# without protection instead: if the server hasn't got what is chosen, or
+# its certificate is not a good one, it isn't opened, and Sona says why.
+FTP_PROTECTION = [
+    ("explicit", "Protected (FTPS), if the server has it"),
+    ("implicit", "Protected from the start (FTPS, port 990)"),
+    ("none", "Not protected: others on the way can read the password"),
 ]
 CLOUD_DIR = os.path.expanduser("~/Cloud")
 
@@ -4395,6 +4408,58 @@ CLOUD_DIR = os.path.expanduser("~/Cloud")
 # that doesn't start at the top has a file here, which the program behind
 # its folder (sona-cloud@NAME, in home.nix) reads when it starts.
 CLOUD_FOLDERS = os.path.expanduser("~/.config/sona/cloud")
+
+
+def ftp_protection(now):
+    """How an FTP account is protected now, from its settings."""
+    return ("implicit" if now.get("tls") == "true"
+            else "explicit" if now.get("explicit_tls") == "true" else "none")
+
+
+def ftp_settings(protection, port, now=None):
+    """rclone's settings for a choice in FTP_PROTECTION, and the port that
+    goes with it: each way has its own usual one. None takes one away."""
+    now, port = now or {}, port.strip()
+    usual = "990" if protection == "implicit" else "21"
+    before = ftp_protection(now) if now else None
+    if (not port or (protection == "implicit" != before and port == "21")
+            or (before == "implicit" != protection and port == "990")):
+        port = usual
+    out = {"port": None if port == usual and now and not now.get("port") else port}
+    for key, on in (("explicit_tls", protection == "explicit"), ("tls", protection == "implicit")):
+        out[key] = "true" if on else now.get(key) if now.get(key) == "false" else None
+    return out
+
+
+def ftp_problem(err, protection):
+    """What an FTP server's refusal means, in plain words, or None. err: what
+    rclone said, in small letters."""
+    if "x509" in err or "certificate" in err:
+        why = ("it has expired" if "expired" in err
+               else "it was made for another address" if "not valid for" in err
+               or "is valid for" in err or "doesn't contain any ip" in err
+               else "nobody Sona trusts has signed it")
+        return (f"the server's certificate can't be trusted ({why}), so the password was not "
+                "sent. Check the server's address, or ask the people who run it")
+    if any(w in err for w in ("must use encryption", "tls required", "ssl required",
+                              "ssl/tls required", "requires tls", "requires ssl",
+                              "tls is required", "encryption required")):
+        return ("the server only lets people sign in with protection. Choose Protected (FTPS)")
+    if protection == "implicit" and ("does not look like a tls handshake" in err
+                                     or "handshake" in err or "eof" in err):
+        return ("the server isn't protected from the start at that port. Choose Protected "
+                "(FTPS), if the server has it")
+    if protection == "explicit" and any(w in err for w in (
+            "please login with user", "not implemented", "not understood", "unknown command",
+            "unrecognized command", "not supported", ": 500 ", ": 502 ", ": 504 ", ": 534 ",
+            "handshake")):
+        return ("the server has no protection (FTPS), so the password was not sent. Ask the "
+                "people who run it. Or choose Not protected, if it doesn't matter that others "
+                "on the way can read the password")
+    if "530" in err or "login incorrect" in err or "not logged in" in err \
+            or "authentication failed" in err:
+        return "the user name or password was not accepted"
+    return None
 
 
 def cloud_folder_question(kind):
@@ -4581,6 +4646,11 @@ def cloud_try(name, folder, timeout=90):
     if r.returncode == 0:
         return None
     err = r.stderr.lower()
+    now = cloud_settings().get(name, {})
+    if now.get("type") == "ftp":
+        problem = ftp_problem(err, ftp_protection(now))
+        if problem:
+            return problem
     if "unable to authenticate" in err or "handshake failed" in err \
             or "401" in err or "unauthorized" in err:
         kind = cloud_settings().get(name, {}).get("type")
@@ -4777,9 +4847,9 @@ def split_host_port(host, port):
     return host, port.strip()
 
 
-def port_problem(port):
+def port_problem(port, usual=22):
     if not port.isdigit() or not 1 <= int(port) <= 65535:
-        return "The port must be a number from 1 to 65535. Most computers use 22."
+        return f"The port must be a number from 1 to 65535. Most computers use {usual}."
     return None
 
 
@@ -5042,7 +5112,8 @@ def cloud_add(name, kind, settings, log=print, google_key=None, folder="", place
             raise RuntimeError(f"Couldn't add it: the password couldn't be saved ({e}).") \
                 from None
     folder = folder.strip()
-    if folder:
+    # An FTP server is always tried: whether it is protected has to be told.
+    if folder or kind == "ftp":
         problem = cloud_try(name, folder)
         if problem:
             subprocess.run(["rclone", "config", "delete", name], capture_output=True)
@@ -24555,7 +24626,8 @@ def run_gui(update=False, tab=None, fix=None):
             fields = [("Name for this account (a folder of this name appears in Cloud, "
                        "unless you choose another folder below):", "text", default)]
             if how != "browser":
-                fields += [(q, k, first[0] if first else "") for _, q, k, *first in how]
+                fields += [(q, k, (FTP_PROTECTION, first[0]) if k == "radio"
+                            else first[0] if first else "") for _, q, k, *first in how]
                 fields.append((cloud_folder_question(kind), "text", ""))
             fields += self.cloud_place_fields()
             keys = [] if how == "browser" else [h[0] for h in how]
@@ -24591,7 +24663,8 @@ def run_gui(update=False, tab=None, fix=None):
                 typed = dict(zip(keys, values[1:]))
                 if "port" in keys:
                     problem = port_problem(
-                        split_host_port(typed.get("host", ""), typed["port"])[1])
+                        split_host_port(typed.get("host", ""), typed["port"])[1],
+                        21 if kind == "ftp" else 22)
                     if problem:
                         return problem
                 if typed.get("key_file"):
@@ -24611,6 +24684,11 @@ def run_gui(update=False, tab=None, fix=None):
             if kind == "sftp":
                 settings["host"], settings["port"] = split_host_port(
                     settings.get("host", ""), settings.get("port", "22"))
+            if kind == "ftp":
+                settings["host"], port = split_host_port(
+                    settings.get("host", ""), settings.get("port", ""))
+                more = ftp_settings(settings.pop("protection"), port)
+                settings.update({k: v for k, v in more.items() if v})
             if settings.get("key_file"):
                 settings["key_file"] = key_file(settings["key_file"])[0]
             if kind == "webdav":
@@ -24649,13 +24727,18 @@ def run_gui(update=False, tab=None, fix=None):
                         question = question.split(" (")[0].rstrip(":").replace(
                             ", if it has one", "") + " (leave empty to keep the one saved):"
                     fields.append((question, "password", ""))
+                elif what == "radio":
+                    fields.append((question, what, (FTP_PROTECTION, ftp_protection(now))))
                 else:
                     value = now.get(key, "")
                     if key == "port" and not value:
-                        value = "22"
+                        value = ("22" if kind == "sftp"
+                                 else "990" if ftp_protection(now) == "implicit" else "21")
                     fields.append((question, what, value))
                 keys.append(key)
-            saved = [k for k, _, what, *_ in asked if what == "password" and now.get(k)]
+            # (For a server that takes key files.)
+            saved = [k for k, _, what, *_ in asked
+                     if kind != "ftp" and what == "password" and now.get(k)]
             if saved:
                 fields.append(("Forget the saved password and passphrase (for signing "
                                "in with a key file only)", "check", False))
@@ -24677,7 +24760,8 @@ def run_gui(update=False, tab=None, fix=None):
                     return "Type the server's address."
                 if "port" in keys:
                     problem = port_problem(
-                        split_host_port(typed.get("host", ""), typed["port"])[1])
+                        split_host_port(typed.get("host", ""), typed["port"])[1],
+                        21 if kind == "ftp" else 22)
                     if problem:
                         return problem
                 if typed.get("key_file"):
@@ -24716,6 +24800,10 @@ def run_gui(update=False, tab=None, fix=None):
                     settings.get("host") or "", settings.get("port") or "22")
                 if settings["port"] == "22" and not now.get("port"):
                     settings["port"] = None    # as it was: rclone's own 22
+            if kind == "ftp":
+                settings["host"], port = split_host_port(
+                    settings.get("host") or "", settings.get("port") or "")
+                settings.update(ftp_settings(settings.pop("protection"), port, now))
             if settings.get("key_file"):
                 settings["key_file"] = key_path(settings["key_file"])
             if kind == "webdav" and settings.get("url"):

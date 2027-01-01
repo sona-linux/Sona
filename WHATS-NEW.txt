@@ -10,6 +10,12 @@ says.
 January 1, 2027
 ---------------
 
+- Cloud Storage: an FTP server can be a cloud account now, not only SFTP. In
+  Sona Manager, Cloud Storage, Add a cloud account, choose FTP server. It is
+  protected (FTPS) unless you choose something else. If the server has no
+  protection, or its certificate can't be trusted, Sona says so and doesn't
+  send your password. You can choose Not protected for a server that has
+  nothing better: others on the way can read your password then.
 - Cloud Storage: you choose where a cloud account shows up, and how it works.
   It can be any empty folder, also on an external drive. If that drive is not
   plugged in, the account waits, and shows up by itself when you plug the

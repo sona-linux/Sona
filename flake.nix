@@ -2536,6 +2536,12 @@
               # private view of the files).
               PATH=$PATH:${pkgs.bubblewrap}/bin \
                 python3 ${./checks/cloud-place-test.py} ${sonaTestRoot}
+              # FTP servers as cloud accounts: with a stand-in rclone, and then
+              # with the real one against made-up servers that only the
+              # sandbox can reach (checks/cloud-ftp-test.py).
+              python3 ${./checks/cloud-ftp-test.py} ${sonaTestRoot}
+              python3 ${./checks/cloud-ftp-test.py} ${sonaTestRoot} \
+                ${pkgs.rclone}/bin/rclone ${pkgs.openssl}/bin/openssl
               # After an update, "log out and back in" only when the desktop
               # really changed, not when only its store path moved
               # (checks/logout-advice-test.py).
