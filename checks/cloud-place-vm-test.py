@@ -118,7 +118,7 @@ with subtest("Removed the way Files does it, with a file still open: it lets go"
     machine.fail(f"test -e {TOP}")
     machine.wait_until_succeeds(person("sona cloud | grep 'waiting for the drive STICK'"),
                                 timeout=30)
-    machine.wait_until_fails("pgrep -f 'rclone mount far:'", timeout=30)
+    machine.wait_until_fails("pgrep -f '[r]clone mount far:'", timeout=30)
 
 with subtest("Removed the way the Desktop does it: the account goes first"):
     plug()
@@ -161,7 +161,7 @@ with subtest("Look, don't change"):
     for way, flag in (("keep", "--vfs-cache-max-age 2160h --vfs-cache-min-free-space 10G"),
                       ("small", "--vfs-cache-max-age 5m --vfs-cache-max-size 500M")):
         sona(f"way far {way}")
-        machine.succeed(f"pgrep -f -- 'rclone mount far:.*{flag}'")
+        machine.succeed(f"pgrep -f -- '[r]clone mount far:.*{flag}'")
         assert machine.succeed(person(f"cat '{THERE}/hello'")).strip() == "far"
 
 with subtest("Its program is killed: the folder is not left broken, and opens again"):
