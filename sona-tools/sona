@@ -5214,7 +5214,7 @@ def cloud_remove(name):
     except OSError:
         pass
     return f"{name} is removed from this computer. Nothing in the account itself was "\
-           "deleted." + (f" The folder {chosen} is still there, and empty."
+           "deleted." + (f" The folder {chosen} is still there."
                          if chosen and os.path.isdir(chosen) else "")
 
 
