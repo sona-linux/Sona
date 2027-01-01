@@ -67,6 +67,7 @@ _sona() {
     'app-updates:Whether apps update by themselves every day: on, off, status, notices'
     'desktop:Choose, install or remove the Sona desktop, MATE, KDE or LinDeck Classic'
     'teamtalk-sounds:Manage TeamTalk sound packs'
+    'cloud:Your cloud accounts, where each shows up and how it works: folder, way, close, open'
     'community:Programs from the Sona community, for your account: list, search, install, remove, update, submit'
     'kids:Manage Sona Kids mode'
     'user-admin:Give or take admin rights: USERNAME on, or off'
@@ -107,6 +108,16 @@ _sona() {
         esac
       elif (( CURRENT == 5 )); then
         compadd light medium strong
+      fi
+      ;;
+    cloud)
+      if (( CURRENT == 3 )); then
+        compadd folder way close open
+      elif (( CURRENT == 5 )); then
+        case "${words[3]}" in
+          way) compadd needed keep small look ;;
+          folder) _files -/ ;;
+        esac
       fi
       ;;
     community)

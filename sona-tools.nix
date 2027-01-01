@@ -171,6 +171,10 @@ let
       # (Community in Sona Manager's Get Software, sona community;
       # checks/community-test.py).
       install -Dm644 sona_community.py $out/share/sona/sona_community.py
+      # Where a cloud account shows up on this computer, and how it works
+      # (Sona Manager's Cloud Storage, sona cloud; home.nix runs it too;
+      # checks/cloud-place-test.py).
+      install -Dm644 sona_cloud.py $out/share/sona/sona_cloud.py
       install -Dm755 sona-keyring $out/bin/sona-keyring
       install -Dm755 sona-super-tap $out/bin/sona-super-tap
       install -Dm755 sona-keyboard $out/bin/sona-keyboard

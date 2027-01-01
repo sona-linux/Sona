@@ -85,7 +85,7 @@ open(CALLS, "w").close()
 GUARDED = ["sudo", "sona", "systemctl", "sona-session", "sona-sound", "sona-tray",
            "sona-wifi", "fprintd-enroll", "fprintd-verify", "fprintd-delete", "pkexec",
            "spd-say", "linda", "sona-reader", "loginctl", "terminator", "tailscale",
-           "xdg-open", "lsblk", "udisksctl", "mkfs.ext4", "mkfs.btrfs", "mkfs.exfat",
+           "xdg-open", "lsblk", "udisksctl", "rclone", "mkfs.ext4", "mkfs.btrfs", "mkfs.exfat",
            "mkfs.ntfs"]
 for folder in ("/run/wrappers/bin", "/run/current-system/sw/bin", STANDINS):
     for name in GUARDED:
@@ -96,7 +96,7 @@ for folder in ("/run/wrappers/bin", "/run/current-system/sw/bin", STANDINS):
             if b"# SONA-STANDIN" not in head:
                 sys.exit(f"Not a stand-in, so the test does not start: {path}")
 for name in ("sona-session", "sona-sound", "sona-tray", "sona-wifi", "fprintd-verify", "sudo",
-             "tailscale", "xdg-open"):
+             "tailscale", "xdg-open", "rclone"):
     if not shutil.which(name, path=STANDINS):
         sys.exit(f"No stand-in for {name}")
 
@@ -734,6 +734,106 @@ try:
           "and changes no account itself (that is root's part)")
     time.sleep(1)
     key("Return")
+    stop(m)
+
+    # ----- Cloud Storage: where an account shows up, and how it works -----
+    m = open_on("cloud")
+    names = []
+    for _ in range(9):
+        key("Tab")
+        names.append(name_of(last_focus()))
+    want = ["Open the selected account", "Change the selected account",
+            "Close the selected account", "Remove the selected account", "Add a cloud account",
+            "Use my own Google key"]
+    at = names.index(want[0]) if want[0] in names else -1
+    check(at >= 0 and names[at:at + 6] == want, "Cloud Storage: each button by name, in order",
+          repr(names))
+    check(tab_to("Add a cloud account"), "Tab reaches Add a cloud account", last_focus())
+    key("space")
+    time.sleep(1.5)
+    xdo("type", "--delay", "30", "webdav")
+    key("Return")
+    time.sleep(0.8)
+    key("Return")
+    folder_box = "Folder on this computer where it shows up (leave empty for Cloud, in your home folder)"
+    way_box = "How it works: "
+    check(wait(lambda: name_of(last_focus()).startswith("Name for this account"), 10),
+          "the form opens on the account's name", last_focus())
+    names = [name_of(last_focus())]
+    for _ in range(9):
+        key("Tab")
+        names.append(name_of(last_focus()))
+    check(names[1:] == [
+        "Server address (for Nextcloud, ends in /remote.php/dav/files/your-name)", "User name",
+        "Password", "Start in which folder of the account (leave empty for its top)", folder_box,
+        "Browse for the folder on this computer where it shows up",
+        way_box + "Open files when needed: kept here for an hour after you last used them",
+        "Cancel", "Add"], "Tab goes through every box and button of the form, by name",
+        repr(names))
+    key("alt+f")
+    check(name_of(last_focus()) == folder_box, "Alt+F goes to the folder on this computer",
+          last_focus())
+    os.makedirs(os.path.join(HOME, "full", "inside"), exist_ok=True)
+    xdo("type", "--delay", "20", "~/full")
+    mark = len(log())
+    key("Return")
+    check(wait(lambda: any("is not empty" in x for x in said_since(mark)), 10),
+          "a folder with files in it is refused, and it says why", repr(said_since(mark)))
+    dismiss()
+    check("config create" not in calls(), "nothing was added")
+    key("alt+f")
+    key("ctrl+a")
+    xdo("type", "--delay", "20", "~/Web files")
+    key("alt+h")
+    check(name_of(last_focus()).startswith(way_box), "Alt+H goes to how it works", last_focus())
+    for _ in range(3):
+        key("Down")
+    key("Tab")
+    key("shift+Tab")
+    check(name_of(last_focus()) == way_box + "Look, don't change: nothing in the account can be "
+          "changed or deleted from here", "Down chooses Look, don't change, and it is read",
+          last_focus())
+    mark = len(log())
+    key("alt+a")
+    web = "Nextcloud-ownCloud-or-another-WebDAV-server"
+    web = next((w for w in (web, "Nextcloud") if f"sona-cloud-place@{w}.service" in calls()), None) \
+        if wait(lambda: "--user start sona-cloud-place@" in calls(), 20) else None
+    check(web is not None, "Add starts the account's service", calls()[-600:])
+    kept = os.path.join(HOME, ".config", "sona", "cloud", f"{web}.place.json")
+    check(os.path.exists(kept) and json.load(open(kept)) == {
+        "way": "look", "folder": os.path.join(HOME, "Web files"), "drive": None},
+        "with the folder and the way that were chosen", kept)
+    check(wait(lambda: any(f"{web} is in {HOME}/Web files." in x for x in said_since(mark)), 10),
+          "and says where it is", repr(said_since(mark)))
+    dismiss()
+    # It is not really open here: its line says so, and what was chosen.
+    line = f"not showing in {HOME}/Web files yet, Look, don't change"
+    check(tab_to("Open the selected account", back=True) or tab_to("Open the selected account"),
+          "the focus is back on the page", last_focus())
+    key("shift+Tab")
+    check(wait(lambda: name_of(last_focus()).endswith(line), 5), "the list says where and how",
+          last_focus())
+    check(tab_to("Change the selected account"), "Tab reaches Change the selected account")
+    key("space")
+    time.sleep(2)
+    key("alt+f")
+    check(name_of(last_focus()) == folder_box, "the same box is in Change", last_focus())
+    key("ctrl+a")
+    key("BackSpace")
+    key("alt+h")
+    key("Home")
+    mark = len(log())
+    key("alt+s")
+    check(wait(lambda: f"--user start sona-cloud@{web}.service" in calls()
+               and not os.path.exists(kept), 20),
+          "emptied, and the first way: it is as an account always was", calls()[-600:])
+    dismiss()
+    check(tab_to("Close the selected account"), "Tab reaches Close the selected account")
+    mark = len(log())
+    key("space")
+    check(wait(lambda: any(f"{web} is closed." in x for x in said_since(mark)), 10),
+          "Close the selected account closes it, and says so", repr(said_since(mark)))
+    dismiss()
     stop(m)
 
     # ----- Family: Sona Kids' tiles -----

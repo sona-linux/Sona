@@ -2480,6 +2480,12 @@
               # Changing a cloud account, and the folder it starts in
               # (checks/cloud-edit-test.py).
               python3 ${./checks/cloud-edit-test.py} ${sonaTestRoot}
+              # A cloud account in a folder of the person's choice, also on a
+              # drive that comes and goes, and each way it can work
+              # (checks/cloud-place-test.py; the drives are made up, in a
+              # private view of the files).
+              PATH=$PATH:${pkgs.bubblewrap}/bin:${pkgs.util-linux.mount}/bin \
+                python3 ${./checks/cloud-place-test.py} ${sonaTestRoot}
               # After an update, "log out and back in" only when the desktop
               # really changed, not when only its store path moved
               # (checks/logout-advice-test.py).
@@ -3118,7 +3124,7 @@
               chmod 755 $t/standins/standin
               for n in sudo sona systemctl sona-session sona-sound sona-tray sona-wifi \
                   fprintd-enroll fprintd-verify fprintd-delete pkexec spd-say linda \
-                  sona-reader loginctl terminator tailscale xdg-open lsblk udisksctl \
+                  sona-reader loginctl terminator tailscale xdg-open lsblk udisksctl rclone \
                   mkfs.ext4 mkfs.btrfs mkfs.exfat mkfs.ntfs; do
                 ln -s standin $t/standins/$n
               done
