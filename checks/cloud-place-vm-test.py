@@ -110,13 +110,27 @@ with subtest("The stick comes: the account opens by itself"):
     wait_open(THERE)
     assert machine.succeed(person(f"cat '{THERE}/hello'")).strip() == "far"
 
-with subtest("Removed the way Files and the Desktop do it: it lets go"):
-    machine.succeed(person(f"exec 9< '{THERE}/hello'; timeout 30 gio mount -u {TOP} 2>&1"))
+with subtest("Removed the way Files does it, with a file still open: it lets go"):
+    said = machine.succeed(person(f"exec 9< '{THERE}/hello'; "
+                                  f"timeout 30 test-python /etc/close-as-files.py {TOP} 2>&1"))
+    print(said)
     machine.fail(f"findmnt {TOP}")
     machine.fail(f"test -e {TOP}")
     machine.wait_until_succeeds(person("sona cloud | grep 'waiting for the drive STICK'"),
                                 timeout=30)
     machine.wait_until_fails("pgrep -f 'rclone mount far:'", timeout=30)
+
+with subtest("Removed the way the Desktop does it: the account goes first"):
+    plug()
+    wait_open(THERE)
+    machine.succeed(person(
+        "test-python -c 'import importlib.machinery as i, importlib.util as u; "
+        "l = i.SourceFileLoader(\"c\", \"/etc/sona_cloud.py\"); "
+        "m = u.module_from_spec(u.spec_from_loader(\"c\", l)); l.exec_module(m); "
+        f"print(m.leave([\"{TOP}\"]))' && gio mount -u {TOP}"))
+    machine.fail(f"test -e {TOP}")
+    machine.wait_until_succeeds(person("sona cloud | grep 'waiting for the drive STICK'"),
+                                timeout=30)
 
 with subtest("The stick itself holds an empty folder, and nothing of the account"):
     machine.succeed(f"mkdir -p /tmp/look && mount -o ro {STICK} /tmp/look")
@@ -132,7 +146,7 @@ with subtest("The same stick under another name"):
     plug()
     wait_open("/run/media/sona/OTHER/My cloud/Far")
     machine.fail(f"test -e {TOP}")
-    machine.succeed(person("gio mount -u /run/media/sona/OTHER"))
+    machine.succeed(person("test-python /etc/close-as-files.py /run/media/sona/OTHER"))
     machine.succeed(f"fatlabel {STICK} STICK")
     plug()
     wait_open(THERE)
@@ -185,5 +199,5 @@ with subtest("Back to the Cloud folder, and removed: the files are all there"):
     machine.fail("ls /home/sona/.config/sona/cloud/far.place.json")
     wants = machine.succeed("ls /home/sona/.config/systemd/user/default.target.wants").split()
     assert "sona-cloud@far.service" in wants and "sona-cloud-place@far.service" not in wants, wants
-    machine.succeed(person(f"gio mount -u {TOP}"))
+    machine.succeed(person(f"gio mount -u {TOP}"))    # nothing is on it now
     assert machine.succeed("cat /home/sona/far/hello").strip() == "far"

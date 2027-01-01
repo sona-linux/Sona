@@ -71,6 +71,27 @@ def unpluggable(mount):
         return True
 
 
+def let_clouds_go(mount, drive):
+    """Close the cloud accounts that show up on a drive that is about to be
+    removed (Sona Manager, Cloud Storage; sona_cloud.py). Each waits for the
+    drive then. If this doesn't work, the drive only says that it is in use."""
+    try:
+        import importlib.machinery
+        import importlib.util
+        here = os.path.dirname(os.path.realpath(__file__))
+        path = next(p for p in (os.path.join(here, "..", "share", "sona", "sona_cloud.py"),
+                                os.path.join(here, "sona_cloud.py")) if os.path.exists(p))
+        loader = importlib.machinery.SourceFileLoader("sona_cloud", path)
+        module = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader("sona_cloud", loader))
+        loader.exec_module(module)
+        # Stopping a stick closes every part of it, not only this one.
+        parts = [v.get_mount() for v in drive.get_volumes()] if drive is not None else []
+        module.leave([p for p in (m.get_root().get_path() for m in [mount, *parts] if m) if p])
+    except Exception as e:  # noqa: BLE001  (the drive is removed all the same)
+        print(f"sona-desktop: {e}", file=sys.stderr)
+
+
 def closed_badly(mount):
     """What to say of a Windows drive (NTFS) that opened read only, because Windows did not
     close it (sona.nix, services.udisks2), or ""."""
@@ -594,6 +615,7 @@ class Desktop(Gtk.Window):
             self.fill()
             self.say(f"{name} can be unplugged now.")
 
+        let_clouds_go(mount, drive)
         # A USB stick is switched off as well (stop); a card or disc is
         # only let go of (eject, or unmount).
         if drive is not None and drive.can_stop():

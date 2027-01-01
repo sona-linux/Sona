@@ -4558,32 +4558,12 @@ def cloud_folders_chosen():
     return [cloud_place(n) for n in cloud_chosen() if cloud_choice(n)["folder"]]
 
 
-def cloud_leave(folders):
-    """Close the accounts that show up somewhere on a drive that is about to
-    be closed: a drive can't be closed while something is open on it. Gives
-    their names, for cloud_return."""
-    left = [n for n in cloud_chosen() if any(cloud_places().under(cloud_place(n), f) for f in folders)
-            and os.path.ismount(cloud_place(n))]
-    for n in left:
-        subprocess.run(["systemctl", "--user", "stop", cloud_unit(n)], capture_output=True)
-    return left
-
-
-def cloud_return(names):
-    """After cloud_leave: each waits for its drive again."""
-    for n in names:
-        subprocess.run(["systemctl", "--user", "start", "--no-block", cloud_unit(n)],
-                       capture_output=True)
-
-
 def unmount_part(part):
-    """Close an open part of a drive (udisksctl, as this person)."""
-    left = cloud_leave(part["mounts"])
-    try:
-        return subprocess.run(["udisksctl", "unmount", "-b", part["path"]],
-                              capture_output=True, text=True)
-    finally:
-        cloud_return(left)
+    """Close an open part of a drive (udisksctl, as this person). The cloud
+    accounts that show up on it let go first, and wait for it then."""
+    cloud_places().leave(part["mounts"])
+    return subprocess.run(["udisksctl", "unmount", "-b", part["path"]],
+                          capture_output=True, text=True)
 
 
 def cloud_try(name, folder, timeout=90):
@@ -9486,8 +9466,8 @@ def drive_stop(uuid, log):
         raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
     still = False
     if folder.startswith(MEDIA_DIR + "/") and os.path.ismount(folder):
-        # Cloud accounts that show up on it let go first; each waits for the
-        # drive then (sona_cloud.py).
+        # Cloud accounts that show up on it let go first (root does it for
+        # them here); each waits for the drive then (sona_cloud.py).
         for m in reversed(cloud_places().mounts()):
             if m["kind"] == "fuse.rclone" and m["at"].startswith(folder + "/"):
                 subprocess.run(["umount", "-l", m["at"]], capture_output=True, timeout=120)
@@ -19006,8 +18986,8 @@ def run_gui(update=False, tab=None, fix=None):
                     grid.attach(lab, 0, i, 1, 1)
                     grid.attach(w, 1, i, 1, 1)
                 elif kind == "radio":
-                    # A drop-down list in a form like this one doesn't let
-                    # Tab go on (checks/manager-no-terminal-test.py).
+                    # All of them are read with the arrow keys, and no
+                    # list has to be opened first.
                     lab = Gtk.Label.new_with_mnemonic(label)
                     lab.set_xalign(0)
                     w = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)

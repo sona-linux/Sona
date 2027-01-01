@@ -542,6 +542,12 @@ The rule is in ai-rules/on-a-sona-computer.md. This is how to do it.
   /usr/bin/env either: give the copies under test a real first line. Add
   new Sona Manager window tests to that file rather than a rig in /tmp,
   which a restart loses.
+- In a dialog on a hidden display with no window manager, Tab stops at the
+  first button (Browse, a combo box) and never goes on: GTK 3 moves on from
+  a button only when its window has X's own focus, which nobody gives a new
+  window there. It is the rig's fault, not the form's. Give the dialog the
+  focus first: xdotool windowfocus --sync (to_window in
+  checks/manager-no-terminal-test.py).
 - GTK gives the keyboard to a combo box's own button, which has no name
   of its own (the combo box has it, for a screen reader), so a focus log
   shows "toggle-button | None" there. In the hidden-display rig, with no
@@ -582,6 +588,12 @@ The rule is in ai-rules/on-a-sona-computer.md. This is how to do it.
   does not press OK. Windows users expect OK. The SonoBus window catches
   Enter on those in its dialogs and answers OK (enter_is_ok); Space still
   toggles.
+- GIO tells the session's bus that a drive is about to be closed
+  (MountPreUnmount), but doesn't wait for anybody: it closes the drive some
+  milliseconds later. A program that keeps something open on the drive is
+  always too late for the first try. Files tries again every two seconds;
+  "gio mount -u" gives up. So Sona's own programs let the cloud accounts go
+  first (leave in sona-tools/sona_cloud.py).
 - A label's mnemonic for a GtkListBox focuses the list box, not a line in
   it, so the keys meant for a line go nowhere. Connect the list box's
   "mnemonic-activate" and give the selected line the keyboard.

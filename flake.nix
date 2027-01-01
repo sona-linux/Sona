@@ -711,7 +711,14 @@
                 "-drive if=none,id=stick,format=raw,file=stick.img"
                 "-device usb-storage,bus=usb.0,drive=stick,removable=on,id=stickdev"
               ];
+              environment.etc."close-as-files.py".source = ./checks/cloud-place/close-as-files.py;
+              environment.etc."sona_cloud.py".source = ./sona-tools/sona_cloud.py;
               environment.systemPackages = [
+                (pkgs.writeShellScriptBin "test-python" ''
+                  export GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0
+                  export GIO_EXTRA_MODULES=${pkgs.gvfs}/lib/gio/modules
+                  exec ${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3 "$@"
+                '')
                 # Run a command as the logged-in person: sona-test-as 'COMMAND'
                 # (sona-vm-test above says more).
                 (pkgs.writeShellScriptBin "sona-test-as" ''

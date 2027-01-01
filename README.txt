@@ -4300,8 +4300,10 @@ If the folder is on an external drive:
   the drive by its own number (its UUID), so it is found under another name
   too, and another drive with the same name is not taken for it. After you
   erase and format a drive it has a new number: choose the folder again.
-- "Safely remove", on the Desktop and in Files, closes the account first. If
-  the drive is still there a minute later, the account opens again.
+- "Safely remove" on the Desktop closes the account first. So does Files,
+  which may say for a moment that the drive is in use. Wait two seconds: it
+  goes on by itself. If the drive is still there a minute later, the account
+  opens again.
 - In KDE, and with udisksctl or umount in a terminal, the drive can be said
   to be in use. Press "Close the selected account" in Cloud Storage first.
   It stays closed then until you open it again, or log in again.

@@ -472,6 +472,25 @@ def let_go(path):
             pass
 
 
+def leave(folders):
+    """Close each account that shows up somewhere in these folders: drives
+    that are about to be closed, which they can't be while something is open
+    on them. The account's own program sees it, stays away until the drive
+    is gone, and waits for it then (Keeper.rest). For programs that close a
+    drive themselves: those that only tell it to (GIO) are heard by Keeper,
+    a moment late."""
+    try:
+        names = [f[:-len(".place.json")] for f in os.listdir(SETTINGS)
+                 if f.endswith(".place.json")]
+    except OSError:
+        return []
+    left = [m for m in mounts() if any(is_ours(m, n) for n in names)
+            and any(under(m["at"], os.path.realpath(f)) for f in folders)]
+    for m in left:
+        let_go(m["at"])
+    return [m["from"][:-1] for m in left]
+
+
 def tidy(name):
     """Close what is left of this account after its program was killed: its
     folder is there then, but "not connected", and nothing can be done

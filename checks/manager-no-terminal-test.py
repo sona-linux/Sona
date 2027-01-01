@@ -757,6 +757,17 @@ try:
     key("Return")
     folder_box = "Folder on this computer where it shows up (leave empty for Cloud, in your home folder)"
     way_box = "How it works: "
+
+    def to_window(title):
+        """Give a window X's own focus. With no window manager here, nobody
+        else does, and Tab never leaves a button then (LESSONS.md, 4)."""
+        found = wait(lambda: subprocess.run([XDOTOOL, "search", "--name", title],
+                                            env={"DISPLAY": display}, capture_output=True,
+                                            text=True).stdout.split(), 10)
+        if found:
+            xdo("windowfocus", "--sync", found[-1])
+
+    to_window("^Add Nextcloud")
     check(wait(lambda: name_of(last_focus()).startswith("Name for this account"), 10),
           "the form opens on the account's name", last_focus())
     names = [name_of(last_focus())]
@@ -785,6 +796,7 @@ try:
     check(wait(lambda: any("is not empty" in x for x in said_since(mark)), 10),
           "a folder with files in it is refused, and it says why", repr(said_since(mark)))
     dismiss()
+    to_window("^Add Nextcloud")
     check("config create" not in calls(), "nothing was added")
     key("alt+f")
     key("ctrl+a")
@@ -818,7 +830,8 @@ try:
           last_focus())
     check(tab_to("Change the selected account"), "Tab reaches Change the selected account")
     key("space")
-    time.sleep(2)
+    time.sleep(1)
+    to_window("^Change ")
     key("alt+f")
     check(name_of(last_focus()) == folder_box, "the same box is in Change", last_focus())
     key("ctrl+a")

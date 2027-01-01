@@ -618,11 +618,11 @@ m.cloud_show("box", quiet)
 check(mounted(there), "emptied: it opens")
 
 # Sona Manager's own Drives: lets go first, and waits afterwards.
-check(m.cloud_leave([f"{MEDIA}/DIS"]) == [] and mounted(there), "Drives: only for its own drive")
-left = m.cloud_leave([f"{MEDIA}/DISK"])
-check(left == ["box"] and not anywhere(), "Drives closes the account first", left)
-m.cloud_return(left)
-check(wait(lambda: mounted(there)), "and starts it again")
+check(sc.leave([f"{MEDIA}/DIS"]) == [] and mounted(there), "Drives: only for its own drive")
+m.unmount_part({"path": "/dev/fakeA", "mounts": [f"{MEDIA}/DISK"]})
+check(not anywhere() and calls("udisksctl")[-1] == ["udisksctl", "unmount", "-b", "/dev/fakeA"],
+      "Drives closes the account first, then the drive", calls("udisksctl"))
+check(wait(lambda: mounted(there), 12), "a drive that stays open: the account comes back")
 
 # The program behind it is killed: what it leaves is cleared away.
 with open(os.path.join(RUN, "box.pid")) as f:
