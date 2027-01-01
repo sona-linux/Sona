@@ -889,7 +889,7 @@ try:
     key("Up")
     key("Up")
     key("Return")
-    made = "rclone config create FTP-server ftp host=ftp.example user=kevin port=21 explicit_tls=true"
+    made = "rclone config create FTP-server ftp host=ftp.example port=21 user=kevin explicit_tls=true"
     check(wait(lambda: made in calls(), 20), "Enter adds it, protected", calls()[-500:])
     check(wait(lambda: "--user start sona-cloud@FTP-server.service" in calls(), 20),
           "in the Cloud folder, as every account")
