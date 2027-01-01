@@ -358,6 +358,7 @@ def make_ready(name, chosen):
         on = mount_of(path, listed)
         own = {m["id"] for m in (mount_of(HOME, listed), mount_of("/", listed)) if m}
         if on is None or on["id"] not in own:
+            print(f"at {path}: {on}; the computer's own: {own}", flush=True)
             raise Refused(f"{path} was on the computer's own disk, and something else is open "
                           "there now.")
         usable(path)

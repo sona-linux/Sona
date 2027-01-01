@@ -235,6 +235,23 @@ assert sc.HOME == HOME and sc.DISKS == DISKS
 failures = []
 
 
+def journal():
+    """What the service said, when the test fails or stops halfway."""
+    try:
+        with open(os.path.join(RUN, "journal")) as f:
+            print("\nWhat the service said:\n" + f.read()[-3000:], flush=True)
+    except OSError:
+        pass
+
+
+def stopped(*what):
+    journal()
+    sys.__excepthook__(*what)
+
+
+sys.excepthook = stopped
+
+
 def check(ok, what, detail=None):
     print(("ok   " if ok else "FAIL ") + what + ("" if ok or detail is None else f": {detail}"),
           flush=True)
@@ -702,8 +719,7 @@ check("sona cloud folder NAME" in " ".join(m.__doc__.split()), "sona help has it
 for path in (f"{MEDIA}/DISK", f"{HOME}/net"):
     subprocess.run([UMOUNT, "-l", path], capture_output=True)
 if failures:
-    with open(os.path.join(RUN, "journal")) as f:
-        print("\nWhat the service said:\n" + f.read()[-3000:])
+    journal()
     print(f"\n{len(failures)} failed: " + "; ".join(failures))
     sys.exit(1)
 print("\nall passed")
