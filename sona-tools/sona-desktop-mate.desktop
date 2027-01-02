@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop
+Comment=Your Desktop as one plain list, in MATE too
+Exec=sona-desktop
+NoDisplay=true
+OnlyShowIn=MATE;
+X-MATE-Autostart-Phase=Desktop
+X-MATE-Autostart-Notify=false
+X-MATE-AutoRestart=true
+X-MATE-Provides=filemanager

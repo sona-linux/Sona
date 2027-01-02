@@ -145,6 +145,52 @@ check("DECtalk PC's voices are its speakers",
 check("a voice type is called by its speaker",
       sm.speechd_voice_label("dtpc1-46-gr", "CHILD_FEMALE") == "Kit")
 
+# Reborn voices: each engine reborn-voices.nix makes has a name there too.
+with open(os.path.join(TOP, "reborn-voices.nix")) as f:
+    nix = f.read()
+block = nix[nix.index("  engines = {"):]
+reborn = re.findall(r"^    ([a-z0-9-]+) = engine ", block[:block.index("  };")], re.M)
+check("reborn-voices.nix makes eleven engines", len(reborn) == 11, str(reborn))
+check("each of the Reborn voices has a name on the Speech page",
+      {n for n, words in sm.SPEECHD_ENGINES.items() if words.endswith("(reborn)")} == set(reborn),
+      str([n for n in reborn if n not in sm.SPEECHD_ENGINES]))
+
+# Infovox 230 has two versions, and the Speech page offers them when the
+# engine is there. Its settings command is a stand-in here.
+tools = os.path.join(scratch, "tools")
+os.makedirs(tools)
+kept = os.path.join(scratch, "version")
+with open(os.path.join(tools, "infovox230-settings"), "w") as f:
+    f.write(f"""#!/bin/sh
+[ "$1" = SynthVersion ] || exit 2
+case "${{2-}}" in
+"") ;;
+2.2|1.12) echo "$2" > {kept} ;;
+*) echo "SynthVersion can be 2.2 or 1.12." >&2; exit 2 ;;
+esac
+echo "SynthVersion is $(cat {kept}). It is which version of Infovox 230 speaks: 2.2 or 1.12; 2.2 at first."
+""")
+os.chmod(os.path.join(tools, "infovox230-settings"), 0o755)
+with open(kept, "w") as f:
+    f.write("2.2\n")
+check("no synth version without the Infovox 230 engine", sm.infovox_version() is None)
+with open(system, "a") as f:
+    f.write('AddModule "infovox230" "/x/sd_infovox230" "infovox230.conf"\n')
+check("no synth version without its settings command", sm.infovox_version() is None)
+path = os.environ["PATH"]
+os.environ["PATH"] = tools + os.pathsep + path
+check("Infovox 230 says its synth version", sm.infovox_version() == "2.2", str(sm.infovox_version()))
+for version, _words in reversed(sm.INFOVOX_VERSIONS):
+    sm.set_infovox_version(version)
+    check(f"the synth version can be {version}", sm.infovox_version() == version, str(sm.infovox_version()))
+try:
+    sm.set_infovox_version("3")
+    problem = ""
+except RuntimeError as e:
+    problem = str(e)
+check("a version there isn't is refused, and it says why", problem == "SynthVersion can be 2.2 or 1.12.", problem)
+os.environ["PATH"] = path
+
 # A running Speech Dispatcher reads its settings again when its engines
 # changed. systemctl and spd-say are stand-ins here: no real command runs.
 unknown = []

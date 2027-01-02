@@ -24,9 +24,9 @@
 # never pushes --mirror. Branches and tags only in a mirror (such as the
 # linda fork's ubuntu/build-and-test) are never touched.
 #
-# A timer on Chase's computer runs it twice a day, before and after the
-# daily version refresh (.github/workflows/refresh-versions.yml), which then
-# finds what is new. Pushing uses gh's login: on a developer's computer "gh
+# GitHub runs it twice a day (.github/workflows/sync-mirrors.yml), before and
+# after the daily version refresh (.github/workflows/refresh-versions.yml),
+# which then finds what is new. Pushing uses gh's login: on a developer's computer "gh
 # auth login", in GitHub Actions the GH_TOKEN environment variable
 # (.github/workflows/sync-mirrors.yml says which token).
 #
@@ -61,7 +61,10 @@ for a in "$@"; do
 done
 
 command -v gh >/dev/null || { echo "sync-mirrors: needs gh (GitHub's command line)" >&2; exit 2; }
-gh auth status >/dev/null 2>&1 || { echo "sync-mirrors: gh is not logged in (gh auth login, or GH_TOKEN)" >&2; exit 2; }
+# A GH_TOKEN counts as logged in by itself: the mirror token belongs to
+# the organization and is scoped to the mirror repositories, so it has no
+# account for "gh auth status" to approve, even though it can push.
+[ -n "${GH_TOKEN:-}" ] || gh auth status >/dev/null 2>&1 || { echo "sync-mirrors: gh is not logged in (gh auth login, or GH_TOKEN)" >&2; exit 2; }
 mkdir -p "$cache"
 
 # git, with gh's login for github.com, and never asking on a terminal.

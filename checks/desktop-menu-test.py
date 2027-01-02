@@ -9,7 +9,9 @@ a Desktop folder of its own. What counts is what then is in the folder:
   - shortcuts to a program, a web page, a file and a folder;
   - Compress, Extract, Terminal and Sona Manager start the right program
     with the right file (stand-ins that write down how they were started);
-  - the menu only has what can be done with the line, and no letter twice.
+  - the menu only has what can be done with the line, and no letter twice;
+  - the Start button: in a bar at the bottom of the screen that windows are
+    kept off, reached with Tab and pressed by key and mouse, off and on.
 
     dbus-run-session -- PYTHON checks/desktop-menu-test.py SONA XVFB XDOTOOL WORK
 
@@ -291,6 +293,56 @@ try:
     time.sleep(1)
     xdo("windowfocus", "--sync", window[-1])
 
+    # The Start button: Tab, a key or the mouse, and back to the list.
+    def presses():
+        return read(STARTED).splitlines().count("sona-menu ")
+
+    def on_window(name):
+        return wait(lambda: xdo("getwindowfocus", "getwindowname")[:len(name.split())] == name.split())
+    bar = wait(lambda: xdo("search", "--onlyvisible", "--name", "^Start bar$"))
+    check(bar, "the Start button's bar is there")
+    place = dict(ln.split("=") for ln in xdo("getwindowgeometry", "--shell", bar[-1]) if "=" in ln)
+    x, y, w, h = (int(place[n]) for n in ("X", "Y", "WIDTH", "HEIGHT"))
+    check((x, w, y + h) == (0, 1280, 900) and 30 < h < 70, "along the bottom of the screen", (x, y, w, h))
+    desk = dict(ln.split("=") for ln in xdo("getwindowgeometry", "--shell", window[-1]) if "=" in ln)
+    check(int(desk["Y"]) + int(desk["HEIGHT"]) == y, "and the Desktop ends above it", desk)
+    from Xlib.display import Display
+    xd = Display(X["DISPLAY"])
+    room = xd.create_resource_object("window", int(bar[-1])).get_full_property(
+        xd.intern_atom("_NET_WM_STRUT_PARTIAL"), 0)
+    check(room and list(room.value) == [0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, 1279], "other windows are kept off it",
+          room and list(room.value))
+    xd.close()
+    for n, press in enumerate(("space", "Return"), 1):
+        key("Tab")
+        check(on_window("Start bar"), "Tab goes to the Start button")
+        key(press)
+        check(wait(lambda: presses() == n), f"{press} on it opens the Main Menu", presses())
+        key("Escape")
+        check(on_window("Desktop"), "Escape goes back to the Desktop")
+    for back in ("Tab", "shift+Tab"):
+        key("Tab")
+        on_window("Start bar")
+        key(back)
+        check(on_window("Desktop"), f"{back} goes back to the Desktop")
+    xdo("mousemove", "40", str(y + h // 2))
+    xdo("click", "1")
+    check(wait(lambda: presses() == 3), "a click on it opens the Main Menu", presses())
+
+    def switch(how):
+        return subprocess.run([sys.executable, os.path.join(SONA, "sona-tools", "sona-desktop"), "start-button", how],
+                              env=env, capture_output=True, text=True).stdout.strip()
+    answer = switch("off")
+    check("gone" in answer and wait(lambda: not xdo("search", "--onlyvisible", "--name", "^Start bar$")),
+          "switched off, it is gone at once", answer)
+    key("Tab")
+    check(on_window("Desktop"), "and Tab stays on the Desktop")
+    answer = switch("on")
+    check("shown" in answer and wait(lambda: xdo("search", "--onlyvisible", "--name", "^Start bar$")),
+          "switched on, it is back at once", answer)
+    os.unlink(STARTED)
+    xdo("windowfocus", "--sync", window[-1])
+
     # Every kind of line: what its menu has, and no letter twice.
     def menu_of(name):
         line(name)
@@ -565,16 +617,53 @@ try:
             os.unlink(os.path.join(DESK, name))
     time.sleep(1)
 
+    # Shift+Enter on the Desktop: the menu, and the file is not opened.
+    if os.path.exists(STARTED):
+        os.unlink(STARTED)
+    line("apple.txt")
+    before = read(REPORT).count("\nmenu ")
+    key("shift+Return")
+    check(read(REPORT).count("\nmenu ") == before + 1 and last_menu()[0] == "apple.txt" and not read(STARTED),
+          "Shift+Enter opens the menu, not the file", (last_menu()[0], read(STARTED)))
+    key("Escape")
+
+    # ----- several files -----
+    for name in ("p1.txt", "p2.txt", "p3.txt"):
+        put(name, name)
+    time.sleep(1.5)
+    line("p1")
+    key("space", "Down", "Down", "space")
+    check(said()[-2:] == ["Picked. 1 picked.", "Picked. 2 picked."], "Space picks files and counts them", said()[-2:])
+    key("Menu")
+    several = plain(last_menu()[1])
+    key("Escape")
+    check("Copy 2 things" in several and "Rename" not in several and "Open" not in several
+          and letters(last_menu()[1])[0], "the menu is for both", several)
+    key("ctrl+c")
+    got = clipboard("x-special/mate-copied-files").stdout
+    check("p1.txt" in got and "p3.txt" in got and "p2.txt" not in got, "Control+C takes both, and only them", got)
+    key("Delete")
+    check(wait(lambda: "p2.txt" in here() and not {"p1.txt", "p3.txt"} & set(here())), "Delete takes both", here())
+    line("p2")
+    key("space", "Escape", "space", "space")
+    check(said()[-1] == "Not picked. 0 picked.", "Escape and Space let go again", said()[-4:])
+    os.unlink(os.path.join(DESK, "p2.txt"))
+    time.sleep(1)
+
     def rows():
         """The files in the order of the list, as it was last filled."""
         got = [json.loads(ln[5:]) for ln in read(REPORT).splitlines() if ln.startswith("rows ")][-1]
-        return [r for r in got if r in ("apple.txt", "Zebra.txt", "music.zip")]
+        return [r for r in got if r in ("apple.txt", "Zebra.txt", "music.zip", "Zoo, folder")]
     check(rows() == ["apple.txt", "music.zip", "Zebra.txt"], "sorted by name at first", rows())
     line("Home")
     key("Menu", "b", "d")
     check("Sorted by date, newest first." in said(), "Sort by, Date says so", said()[-2:])
     check(rows() == ["music.zip", "Zebra.txt", "apple.txt"], "and the newest is first", rows())
     check(json.loads(read(HOME + "/.config/sona/desktop.json") or "{}").get("sort") == "date", "and it is kept")
+    os.mkdir(DESK + "/Zoo")
+    check(wait(lambda: "Zoo, folder" in rows()) and rows()[0] == "Zoo, folder", "folders come before files", rows())
+    os.rmdir(DESK + "/Zoo")
+    wait(lambda: "Zoo, folder" not in rows())
     line("Home")
     key("Menu", "b", "n")
 

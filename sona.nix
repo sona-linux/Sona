@@ -49,6 +49,8 @@ let
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
   elten = pkgs.callPackage ./elten.nix { };
+  # With the OpenEVV library that Linda has, for older processors (klango.nix).
+  klango = pkgs.callPackage ./klango.nix { inherit (linda.packages.${pkgs.stdenv.hostPlatform.system}) openevv-libeci; };
   # Tux Typing, Tux4Kids' typing game, with Sona's speech patch.
   tuxtype-accessible = pkgs.callPackage ./tuxtype-accessible.nix { };
   brailleblaster = pkgs.callPackage ./brailleblaster.nix { };
@@ -364,7 +366,7 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./reset.nix ./desktops.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix "${sonaApps.codex-access}/module.nix" "${sonaApps.sona-fan}/module.nix" ./kids.nix ./sona-programs.nix ./team-software/virtual-machines/module.nix ./secure-boot/installed.nix ./assist-login.nix ./retro-voices-module.nix ./dectalk-module.nix ./dectalk-pc-module.nix ./klattara-module.nix ./reloq-c-module.nix ./sync-desk.nix ];
+  imports = [ ./sona-tools.nix ./reset.nix ./desktops.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix "${sonaApps.codex-access}/module.nix" "${sonaApps.sona-fan}/module.nix" ./kids.nix ./sona-programs.nix ./team-software/virtual-machines/module.nix ./secure-boot/installed.nix ./assist-login.nix ./retro-voices-module.nix ./dectalk-module.nix ./dectalk-pc-module.nix ./reborn-voices-module.nix ./klattara-module.nix ./reloq-c-module.nix ./infovox-330-module.nix ./sync-desk.nix ];
 
   # In a terminal, "codex" is Codex Access, which speaks, and has this Codex
   # behind it (not NixOS's own).
@@ -636,6 +638,19 @@ in
   # The accessibility bus, which lets screen readers read programs. Linda's
   # instructions say it must be on.
   services.gnome.at-spi2-core.enable = true;
+
+  # Every program tells the screen reader what is in its windows from its
+  # start, also when no screen reader runs yet. Linda switches this on for the
+  # whole computer when she starts, but some programs ask only once, as they
+  # start: those made with Chromium or Electron (web browsers, Discord,
+  # VSCodium) and with Qt 5. One that started at login before Linda was
+  # ready, or while no screen reader ran, stayed silent until it was started
+  # again. The first name is Chromium's and Electron's, the second Qt's.
+  # To be without them, set both to null in configuration.nix, not to "0":
+  # that keeps Chromium's programs silent for every screen reader, and Qt
+  # only looks whether its name is there. (checks/readable-programs-test.py)
+  environment.sessionVariables.ACCESSIBILITY_ENABLED = lib.mkDefault "1";
+  environment.sessionVariables.QT_LINUX_ACCESSIBILITY_ALWAYS_ON = lib.mkDefault "1";
 
   # Linda starts at every login in Sona's own desktops: the Sona desktop
   # (sona-session starts it before the other startup programs), MATE, i3,
@@ -1050,10 +1065,11 @@ in
       "video/3gpp"
     ] (t: "vlc.desktop"))
     // {
-    # PDFs open in Atril, the document viewer, and folders in Caja, the
-    # file manager.
+    # PDFs open in Atril, the document viewer.
     "application/pdf" = "atril.desktop";
-    "inode/directory" = "caja-folder-handler.desktop";
+  } // lib.optionalAttrs (with config.sona.desktops; sona || mate || lindeck) {
+    # Folders open in Sona Files. (In KDE, in its own file manager.)
+    "inode/directory" = "sona-files.desktop";
   } // lib.optionalAttrs (have "postroom") {
     # Postroom is the email program: Control+Alt+E and mail links open it.
     # People can pick Evolution or Thunderbird in Default Programs instead.
@@ -1270,6 +1286,9 @@ in
   ++ lib.optional (have "rs-games") rsgames
   # Elten, the EltenLink client: not installed unless added (elten.nix).
   ++ lib.optional (have "elten") elten
+  # Klango 4, the Klango network's own program: not installed unless added
+  # (klango.nix).
+  ++ lib.optional (have "klango") klango
   # Tux Typing (talking): Tux4Kids' typing game for children, made to
   # speak through Speech Dispatcher (tuxtype-accessible.nix).
   ++ lib.optional (have "tux-typing") tuxtype-accessible

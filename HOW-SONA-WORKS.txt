@@ -163,7 +163,7 @@ with Sona's password window and the reader guard (sona-desktop.nix). KDE
 runs on Wayland (Plasma 6.8 has no X11 session), so it is chosen for the
 whole computer ("start": "kde" makes "plasma" the login's session), and
 Linda takes its keys there through linda-keyd. Without MATE, the Sona
-desktop still gets the MATE programs it uses (Marco, Caja, Pluma and the
+desktop still gets the MATE programs it uses (Marco, Pluma and the
 rest: mateParts in sona-desktop.nix), but not MATE's session or panel. The Sona desktop is made of small standard parts, plus Sona's
 own programs to join them:
 
@@ -177,13 +177,13 @@ own programs to join them:
                   Manager's Keyboard Shortcuts writes that file; the
                   session hands sxhkd the two merged, sona_keys.py)
   xsettingsd      hands the look to every program
-  Caja, Pluma, Atril, Eye of MATE, Engrampa, MATE Terminal   files,
-                  text, PDFs, pictures, archives, the terminal (MATE's
-                  programs; Caja draws no Desktop outside MATE)
+  Pluma, Atril, Eye of MATE, Engrampa, MATE Terminal   text, PDFs,
+                  pictures, archives, the terminal (MATE's programs)
   sona-session    starts and looks after all of the above; also the shut
                   down, restart, log out and sleep window
   sona-settings   applies your settings (Part 3)
-  sona-desktop    the Desktop as a list, the Run window, USB drives
+  sona-desktop    the Desktop as a list (in MATE too), the Run window,
+                  USB drives, and Sona Files, the file manager
   sona-notify     notifications, said aloud and kept
   sona-switch     Alt+Tab: the list of open windows, which the screen
                   reader reads, with every window on its own line

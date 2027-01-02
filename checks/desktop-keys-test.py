@@ -19,7 +19,7 @@
 # take them), and a tap of the Super key against Super with another key.
 #
 # And the Main Menu's Places (each place said, a bookmark and a USB stick
-# among them; Home Folder and Connect to Server open in Caja), and Sona
+# among them; Home Folder and Connect to Server open in Sona Files), and Sona
 # Manager's Keyboard Shortcuts page: a new key pressed, a taken key
 # refused, back to Sona's key, and a shortcut of one's own, each working
 # at once.
@@ -436,6 +436,84 @@ def desktop_file_menu():
 check("The Desktop: copy, paste, Open With and Empty Trash, as Linda says them", desktop_file_menu)
 
 
+def files_window():
+    """Sona Files with Linda: into a folder, out, and something put back
+    from the trash."""
+    run("mkdir -p '/home/sona/Plums/Jam' && echo plum > '/home/sona/Plums/recipe.txt'")
+    out = []
+    m = mark()
+    background("sona-files /home/sona/Plums")
+    wait_active("^Plums - Files$", timeout=40)
+    out.append(said(m, "Jam, folder"))
+    m = mark()
+    key("Return")
+    out.append(said(m, "Jam, empty"))
+    m = mark()
+    key("BackSpace")
+    out.append(said(m, "Jam, folder"))
+    m = mark()
+    key("Down", "Delete")
+    out.append(said(m, "Moved recipe.txt to the trash"))
+    assert not ok("test -e /home/sona/Plums/recipe.txt"), "it is still in the folder"
+    m = mark()
+    key("alt+g", "t")
+    wait_active("^The trash - Files$", timeout=20)
+    out.append(said(m, "recipe.txt, from Plums"))
+    m = mark()
+    key("Return")
+    out.append(said(m, "Put back recipe.txt in Plums"))
+    assert run("cat /home/sona/Plums/recipe.txt").strip() == "plum", "it is not back"
+    key("alt+Left")
+    wait_active("^Plums - Files$", timeout=20)
+    key("End", "Delete")
+    time.sleep(1)
+    key("alt+g", "t")
+    wait_active("^The trash - Files$", timeout=20)
+    key("Delete")
+    wait_active("^Delete for good$", timeout=20)
+    m = mark()
+    key("alt+d")
+    out.append(said(m, "Deleted recipe.txt"))
+    left = run("ls /home/sona/.local/share/Trash/files").strip()
+    assert "recipe" not in left, f"still in the trash: {left}"
+    key("ctrl+w")
+    run("rm -rf /home/sona/Plums")
+    return " / ".join(out)
+
+
+check("Sona Files: folders, and the trash with Put back, as Linda says them", files_window,
+      tidy=[" - Files$"])
+
+
+def files_key():
+    """Super+E, pressed in another window: Sona Files in front, on the home
+    folder, read by Linda; and pressed again, a second window."""
+    def count():
+        return len(run("xdotool search --onlyvisible --name '^Your home folder - Files$' || true").split())
+    key("super+d")
+    time.sleep(1)
+    m = mark()
+    key("super+e")
+    wait_active("^Your home folder - Files$", timeout=40)
+    out = said(m, "Your home folder")
+    assert count() == 1, f"{count()} windows"
+    key("super+e")
+    for _ in range(20):
+        if count() == 2:
+            break
+        time.sleep(0.5)
+    assert count() == 2, f"pressed again: {count()} windows"
+    wait_active("^Your home folder - Files$", timeout=20)
+    key("ctrl+w")
+    time.sleep(1)
+    assert count() == 1, "Control+W did not close one"
+    key("ctrl+w")
+    return out
+
+
+check("Super+E opens Sona Files on the home folder", files_key, tidy=[" - Files$"])
+
+
 def desktop_shortcut():
     """New, Shortcut to, A program: typed, heard, chosen and made."""
     to_desktop()
@@ -518,14 +596,14 @@ def desktop_enter():
     time.sleep(1)
     m = mark()
     key("Return")
-    wait_active("caja", by_class=True, timeout=60)
-    got = said(m, "sona")
+    wait_active("^Your home folder - Files$", timeout=60)
+    got = said(m, "Your home folder")
     key("alt+F4")
     wait_active("^Desktop$")
     return got
 
 
-check("Enter on Home folder opens it in the file manager", desktop_enter, tidy=["^sona"])
+check("Enter on Home folder opens it in the file manager", desktop_enter, tidy=[" - Files$"])
 
 
 def editor_open():
@@ -794,6 +872,102 @@ check("Super held with another key does not open the menu", super_with_key_not_m
       tidy=["^Notifications$"])
 
 
+# ----- The Start button -----
+
+def start_button():
+    """Where the middle of the Start button is, and the top of its bar."""
+    out = run("eval $(xdotool search --onlyvisible --name '^Start bar$' getwindowgeometry --shell); "
+              "echo $X $Y $WIDTH $HEIGHT")
+    x, y, _w, h = (int(n) for n in out.split())
+    return x + 40, y + h // 2, y
+
+
+def menu_closes():
+    key("Escape")
+    wait_gone("^Sona Main Menu$")
+
+
+def start_by_tab():
+    """Tab goes to it from the Desktop, Space and Enter open the menu, and Tab, Shift+Tab and
+    Escape go back; all of it said."""
+    to_desktop()
+    key("Home")
+    time.sleep(1)
+    out = []
+    for press_it in ("space", "Return"):
+        m = mark()
+        key("Tab")
+        wait_active("^Start bar$", timeout=10)
+        out.append(said(m, "Start", "button", "Main Menu"))
+        m = mark()
+        key(press_it)
+        out.append(said(m, "Programs"))
+        menu_closes()
+        to_desktop()
+        key("Home")
+        time.sleep(1)
+    for back in ("Tab", "shift+Tab", "Escape"):
+        key("Tab")
+        wait_active("^Start bar$", timeout=10)
+        time.sleep(1)
+        m = mark()
+        key(back)
+        wait_active("^Desktop$", timeout=10)
+        out.append(said(m, "Home folder"))
+    return " / ".join(out)
+
+
+check("The Start button: Tab reaches it from the Desktop, and the keyboard presses it", start_by_tab,
+      tidy=["^Sona Main Menu$"])
+
+
+def start_by_mouse():
+    """With a window over the whole screen, the button can still be seen and clicked."""
+    editor_open()
+    key("super+Up")
+    time.sleep(2)
+    assert maximized(), "the editor does not fill the screen"
+    (_, y, _, h), _ = geometry()
+    bx, by, top = start_button()
+    assert y + h <= top, f"the window ends at {y + h}, over the Start button's bar at {top}"
+    m = mark()
+    run(f"xdotool mousemove {bx} {by} click 1")
+    got = said(m, "Programs")
+    menu_closes()
+    wait_active("keys-test", timeout=10)
+    return f"the window ends at {y + h}, the bar begins at {top}; {got}"
+
+
+check("The Start button: a click opens the Main Menu, also with a window over the whole screen",
+      start_by_mouse, tidy=["^Sona Main Menu$", "keys-test"])
+
+
+def start_off_and_on():
+    """Switched off, it is gone at once, Tab stays on the Desktop, and the Super key still opens
+    the menu; switched on, it is back."""
+    to_desktop()
+    run("sona-desktop start-button off")
+    wait_gone("^Start bar$")
+    key("Tab")
+    time.sleep(1)
+    assert active() == "Desktop", f"Tab went to {active()}"
+    m = mark()
+    machine.send_key("meta_l")
+    got = said(m, "Programs")
+    menu_closes()
+    run("sona-desktop start-button on")
+    machine.wait_until_succeeds(person("xdotool search --onlyvisible --name '^Start bar$'"), timeout=15)
+    m = mark()
+    machine.send_key("meta_l")
+    got += " / " + said(m, "Programs")
+    menu_closes()
+    return got
+
+
+check("The Start button can be switched off and on, and the Windows key works either way",
+      start_off_and_on, tidy=["^Sona Main Menu$"])
+
+
 # ----- Sona Magnifier: the Super+Alt keys -----
 # The desktop owns the keys (sona-desktop.nix); the first press starts the
 # magnifier. Its messages are said by Linda (the agent speech socket), not
@@ -834,7 +1008,7 @@ check("Super+Alt+M starts the magnifier; its keys work and Linda says them", mag
 # ----- Places in the Sona Main Menu -----
 # As MATE's Places menu: Home Folder, Desktop, Documents and the other
 # folders, the person's bookmarks, Computer, the drives plugged in,
-# Network and Connect to Server; each opens in Caja, and Linda says each.
+# and Connect to Server; each opens in Sona Files, and Linda says each.
 
 def plug_stick():
     """A USB stick called STICK, plugged in (with a file system on it,
@@ -890,7 +1064,7 @@ def places_read():
     plug_stick()
     names = places_names()
     for want in ("Home Folder", "Desktop", "Documents", "Downloads", "Music", "Pictures",
-                 "Videos", "Projects folder", "Computer", "STICK", "Network",
+                 "Videos", "Projects folder", "Computer", "STICK",
                  "Connect to Server"):
         assert want in names, f"{want} is not in Places: {names}"
     got = open_places()
@@ -910,17 +1084,15 @@ def places_home():
     open_places()
     m = mark()
     key("Return")
-    wait_active("caja", by_class=True, timeout=60)
-    got = said(m, "sona")
-    # Caja did not put its own Desktop over the Sona desktop's.
-    assert not ok("xdotool search --classname desktop_window"), "Caja drew its own Desktop"
+    wait_active("^Your home folder - Files$", timeout=60)
+    got = said(m, "Your home folder")
     key("alt+F4")
     wait_active("^Desktop$")
     return got
 
 
-check("Places: Home Folder opens in Caja, and Caja draws no Desktop of its own",
-      places_home, tidy=["^sona"])
+check("Places: Home Folder opens in Sona Files",
+      places_home, tidy=[" - Files$"])
 
 
 def places_connect():
@@ -931,16 +1103,16 @@ def places_connect():
     said(m, "Connect to Server")
     m = mark()
     key("Return")
-    wait_active("Connect to Server", timeout=60)
-    got = said(m, "Connect to Server", timeout=30)
+    wait_active("^Connect to a server$", timeout=60)
+    got = said(m, "Connect to a server", timeout=30)
     key("Escape")
     time.sleep(2)
-    close_all(["Connect to Server"])
+    close_all(["Connect to a server", " - Files$"])
     return got
 
 
-check("Places: Connect to Server opens Caja's window for it", places_connect,
-      tidy=["Connect to Server"])
+check("Places: Connect to Server opens Sona Files' window for it", places_connect,
+      tidy=["Connect to a server", " - Files$"])
 
 
 # ----- Sona Manager's Keyboard Shortcuts page -----
@@ -1692,28 +1864,28 @@ def home_folder():
     to_desktop()
     m = mark()
     key("ctrl+shift+alt+h")
-    wait_active("caja", by_class=True, timeout=60)
-    got = said(m, "sona")
+    wait_active("^Your home folder - Files$", timeout=60)
+    got = said(m, "Your home folder")
     key("alt+F4")
     wait_active("^Desktop$")
     return got
 
 
-check("Control+Shift+Alt+H opens the home folder", home_folder, tidy=["^sona"])
+check("Control+Shift+Alt+H opens the home folder", home_folder, tidy=[" - Files$"])
 
 
 def explorer_key():
     to_desktop()
     m = mark()
     key("XF86Explorer")
-    wait_active("caja", by_class=True, timeout=60)
-    got = said(m, "sona")
+    wait_active("^Your home folder - Files$", timeout=60)
+    got = said(m, "Your home folder")
     key("alt+F4")
     wait_active("^Desktop$")
     return got
 
 
-check("The keyboard's Explorer key opens the home folder", explorer_key, tidy=["^sona"])
+check("The keyboard's Explorer key opens the home folder", explorer_key, tidy=[" - Files$"])
 
 
 def calculator():

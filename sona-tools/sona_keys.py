@@ -74,6 +74,7 @@ NAMES = {
     "sona-desktop open email": "Email",
     "sona-desktop open web": "Web browser",
     "sona-desktop open home": "Home folder",
+    "sona-files": "Sona Files",
     "sona-session quit shutdown": "Shut down, restart, log out or sleep",
     "sona-settings lock": "Lock the screen",
     "sona-settings screenshot": "Picture of the screen",

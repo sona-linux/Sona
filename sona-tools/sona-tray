@@ -80,6 +80,7 @@ import threading
 import time
 
 CONFIG = os.path.expanduser("~/.config/sona/tray.json")
+PROGRAMS = os.environ.get("SONA_PROGRAMS_FILE", "/etc/sona/programs.json")
 
 WATCHER = "org.kde.StatusNotifierWatcher"
 # A few programs ask for it under the name the specification was meant
@@ -160,11 +161,20 @@ WATCHER_XML = """
 # ---------- the setting ----------
 
 def tray_wanted():
+    """The person's switch. Without one the tray is offered, but not where
+    the tray was uninstalled while it was still a program of its own (until
+    January 2027): that person wanted none."""
     try:
         with open(CONFIG, encoding="utf-8") as f:
             data = json.load(f)
-        return not (isinstance(data, dict) and data.get("tray") is False)
+        if isinstance(data, dict) and isinstance(data.get("tray"), bool):
+            return data["tray"]
     except (OSError, ValueError):
+        pass
+    try:
+        with open(PROGRAMS, encoding="utf-8") as f:
+            return not {"system-tray", "sona-tray"} & set(json.load(f).get("removed", []))
+    except (OSError, ValueError, AttributeError, TypeError):
         return True
 
 

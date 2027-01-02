@@ -250,6 +250,20 @@ means a free hidden display number such as :91 or :93, never :0.
   if it dies while starting. An older processor can be tried without
   another computer: qemu-x86_64 -cpu Nehalem PROGRAM (QEMU's user mode,
   nixpkgs#qemu-user) runs one program on an emulated processor of 2008.
+- A library somebody else built can need AVX2 as well, and a program can
+  hide it. Klango 4.0.0b2 brings an OpenEVV made for AVX2 only. On an
+  older processor its speech helper died, and Klango went on with its
+  window open, no error in its log, and not one word said (January 1,
+  2027). Linda's openevv-libeci package is the same library for every
+  64-bit processor (klango.nix puts it in). To try a downloaded program
+  that way: load each of its libraries alone under qemu-x86_64 -cpu
+  Nehalem, then run the whole program, record it, and do the same with
+  -cpu Haswell beside it, or "silent" may only mean "slow".
+- qemu-x86_64 follows only the program it is given. What that starts runs
+  on the real processor again, and PyInstaller's programs (Klango) start
+  themselves anew at once, so the first try "passed" on the real one. Look
+  at /proc/PID/exe of every process: it has to be qemu. An LD_PRELOAD
+  library whose execve puts qemu in front of the program keeps them in.
 - pocket-tts 4.0.1 from pip asks for "tokenizers 0.21 or newer", and
   tokenizers 1.0 broke it ("no attribute 'get_vocab_size'"). nixpkgs has
   0.23.
@@ -1538,11 +1552,11 @@ a virtual machine.
   the right files, fetch from it with substitutes off
   (nix build --rebuild --option substitute false ...src), because a copy
   already in the store is never fetched again.
-- A mirror only moves when tools/sync-mirrors.sh runs: twice a day, by a
-  timer on Chase's computer (sona-mirror-sync.timer). The daily version
+- A mirror only moves when tools/sync-mirrors.sh runs: twice a day, on
+  GitHub (sync-mirrors.yml), with a token that runs out. The daily version
   refresh (refresh-versions.yml) reads the mirrors, so if the sync stops,
   Linda and the other mirrored programs stop getting newer, without any
-  error. If a refresh finds nothing new for weeks, look at that timer, or
+  error. If a refresh finds nothing new for weeks, look at that job, or
   run the sync by hand.
 - What stands between a new version and the computers must be about those
   computers. The check of the installer stood before every daily refresh,

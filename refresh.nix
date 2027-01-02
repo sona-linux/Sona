@@ -67,6 +67,24 @@ let
   # What the pack's own command calls two of the engines.
   retroNames = { microsoft-sapi5 = "mssam"; microsoft-speech-platform = "onecore"; };
 
+  # Reborn voices: a version for each engine, by its name in
+  # program-versions.json, and the engine's own name.
+  rebornVoices = pkgs.callPackage ./reborn-voices.nix { };
+  rebornNames = {
+    winspeech-c89 = "winspeech";
+    provoice-c89 = "provoice";
+    cybertalk-c89 = "cybertalk";
+    acuvoice-c89 = "acuvoice";
+    sbtalker-c89 = "sbtalker";
+    softvoice-c89 = "softvoice";
+    keynote-gold-c89 = "keynote-gold";
+    infovox-230-reborn = "infovox230";
+    prose2000-reborn = "prose2000";
+    mitalk-reborn = "mitalk";
+    openorpheus = "openorpheus";
+  };
+  rebornVersions = lib.mapAttrs (_: engine: rebornVoices.engines.${engine}) rebornNames;
+
   # The core: a fault here can take speech away or stop a computer
   # starting. New versions of these go in only after a whole Sona was
   # built, started in a virtual machine and heard to speak. The programs of
@@ -134,7 +152,7 @@ let
   # The programs whose version is in program-versions.nix: the package
   # itself (its downloads are fetched through it, for their fingerprints),
   # and more to prove it with.
-  recipes = {
+  recipes = rebornVersions // {
     klattara = recipe ./klattara.nix;
     reloq-c = recipe ./reloq-c.nix;
     antigravity-cli = pkgs.antigravity-cli;
@@ -148,6 +166,7 @@ let
     dectalk-pc = recipe ./dectalk-pc.nix;
     fenrir = recipe ./fenrir.nix;
     freight-fate = teamPrograms.freight-fate;
+    infovox-330 = recipe ./infovox-330.nix;
     lindeck-classic = recipe ./lindeck-classic.nix;
     mega-city = recipe ./mega-city.nix;
     nfl-football-4 = recipe ./nfl-football-4.nix;
@@ -160,7 +179,10 @@ let
     teamtalk-sdk = recipe ./teamtalk-sdk.nix;
     the-killer = recipe ./the-killer.nix;
   };
-  moreTests = {
+  # A module started with --wav says a text into a file.
+  moreTests = lib.mapAttrs (name: engine: [
+    (heard name [ "${engine}=${rebornVersions.${name}}/libexec/speech-dispatcher-modules/sd_${engine} --wav {out} ${sentence}" ])
+  ]) (removeAttrs rebornNames [ "openorpheus" ]) // {
     klattara = [ (heard "klattara" [ "klattara=${recipes.klattara}/libexec/speech-dispatcher-modules/sd_klattara --wav {out} ${sentence}" ]) ];
     codex = [ c.codex-window ];
     # Fenrir and Cthulhu speak in the core's own virtual machine test.
@@ -168,6 +190,7 @@ let
     dectalk = [
       (heard "dectalk" [ "dectalk:11025=sh -c '${recipes.dectalk}/say -fo stdout:raw -a \"${sentence}\" > {out}'" ])
     ];
+    infovox-330 = [ (heard "infovox-330" [ "infovox330=${recipes.infovox-330}/libexec/speech-dispatcher-modules/sd_infovox330 --wav {out} ${sentence}" ]) ];
     dectalk-pc = [ c.dectalk-pc ];
     lindeck-classic = [ p.sona-lindeck-test ];
     teamtalk = [ p.sona-teamtalk-test ];
