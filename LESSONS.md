@@ -2024,6 +2024,16 @@ a virtual machine.
   violation names the call.
 - winetricks hangs on "wineserver -w", because Linda's bridge keeps the
   prefix alive. "winetricks speechsdk" refuses 64-bit prefixes.
+- Steam's Proton runs a game in a container, which Linda can't get into
+  from outside: without "linda --wine-exec" she hears what a game says to
+  NVDA, and reads none of its windows. What --wine-exec sets is enough for
+  every game when Steam itself starts with it (sona.nix, programs.steam).
+- Proton waits until every program of the game has ended, except those that
+  Wine calls system processes. Wine starts Linda's 64-bit helpers through
+  "start.exe /exec", which waits for the helper and is none, so a game never
+  ended and Steam went on showing it as running (measured on January 2,
+  2027, with Proton 10 and 11). The helper has to make start.exe a system
+  process too. Ending start.exe ends the helper with it.
 - To stop a game, use "wineserver -k" with WINEPREFIX set. Never pkill
   the game's name: the pattern matches your own shell too.
 

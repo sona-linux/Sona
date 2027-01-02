@@ -38,6 +38,12 @@ January 2, 2027
 January 1, 2027
 ---------------
 
+- Linda reads the Windows games that Steam starts, and says what they say to
+  NVDA. Before, you had to type a launch option into each game. Many games
+  draw their menus as a picture; those still have nothing to read, unless
+  the game itself talks to NVDA. It counts when Steam is started again. If
+  you don't want it: Sona Manager, Audio Games, "Linda reads the Windows
+  games that Steam starts".
 - Package files from the internet install with Enter. Download a program for
   any common Linux, press Enter on the file in Sona Files or on the Desktop,
   and Sona Manager opens, says what it is, and installs it, with no terminal.

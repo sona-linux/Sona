@@ -14258,6 +14258,28 @@ def fingerprint(args):
 
 # ---------- audio games (Windows games in Wine, read by Linda) ----------
 
+# The Windows games that Steam starts itself: Steam gets what Linda needs to
+# read them (sona.nix), unless this file is there.
+STEAM_WITHOUT_LINDA = os.path.expanduser("~/.config/sona/steam-without-linda")
+
+
+def steam_reads():
+    return not os.path.exists(STEAM_WITHOUT_LINDA)
+
+
+def set_steam_reads(on):
+    """sona game steam on/off: this person's choice, no password."""
+    if on:
+        if os.path.exists(STEAM_WITHOUT_LINDA):
+            os.remove(STEAM_WITHOUT_LINDA)
+        return ("Linda reads the Windows games that Steam starts. If Steam is open, "
+                "close it with Exit Steam and start it again, so it counts.")
+    os.makedirs(os.path.dirname(STEAM_WITHOUT_LINDA), exist_ok=True)
+    write_file(STEAM_WITHOUT_LINDA, "")
+    return ("Linda no longer reads the Windows games that Steam starts. If Steam is open, "
+            "close it with Exit Steam and start it again, so it counts.")
+
+
 GAMES_DIR = os.path.expanduser("~/Games")
 GAME_CONFIG = "sona-game.json"
 # In a game's folder for as long as it is being set up. A setup that was
@@ -16289,6 +16311,8 @@ def cli(argv):
                 print(game_run_installer(args[1], args[2], log))
             elif sub == "remove" and len(args) == 2:
                 print(game_remove(args[1]))
+            elif sub == "steam" and len(args) == 2 and args[1] in ("on", "off"):
+                print(set_steam_reads(args[1] == "on"))
             else:
                 print("sona game list | add FILE-OR-FOLDER [NAME] | run NAME | remove NAME | "
                       "program NAME PATH")
@@ -16298,6 +16322,8 @@ def cli(argv):
                       + "/".join(v for v, _ in GAME_COMPONENTS)
                       + " | install NAME FILE (another installer or program, such as "
                       "SAPI 5 voices, run in the game's own Windows folder)")
+                print("Steam's Windows games, whether Linda reads them: sona game steam on/off"
+                      + f" (now {'on' if steam_reads() else 'off'})")
                 return 2
         elif cmd == "try":
             if len(args) != 1:
@@ -23096,8 +23122,21 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 ("Set up a game from a folder", self.game_from_folder),
                 ("Change which program starts the game", self.game_pick_program),
             ])
+            # Steam's own Windows games, which are not in this list.
+            self.steam_check = Gtk.CheckButton.new_with_label(
+                "Linda reads the Windows games that Steam starts")
+            self.steam_check.set_no_show_all(True)
+            self.steam_check.connect("toggled", self.steam_toggled)
+            page.pack_start(self.steam_check, False, False, 0)
             page.on_show = self.refresh_games
-            self.add_tab(page, "Audio Games", [self.games_list] + btns, "games")
+            self.add_tab(page, "Audio Games", [self.games_list] + btns + [self.steam_check], "games")
+
+        def steam_toggled(self, check):
+            if not getattr(self, "steam_sync", False):
+                try:
+                    self.say(set_steam_reads(check.get_active()))
+                except OSError as e:
+                    self.say(f"This setting couldn't be changed: {e}")
 
         def refresh_games(self):
             keep = self.selected(self.games_list)
@@ -23105,6 +23144,10 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                       or [("", "No games yet. Use Set up a game.")])
             if keep:
                 self.reselect(self.games_list, keep)
+            self.steam_check.set_visible(bool(shutil.which("steam")))
+            self.steam_sync = True
+            self.steam_check.set_active(steam_reads())
+            self.steam_sync = False
 
         def game_play(self):
             slug = self.need(self.games_list, "No games yet. Use Set up a game.")

@@ -3524,6 +3524,20 @@ Each fix changes that one game only:
 
 In a terminal: sona game (it lists what it can do).
 
+The Windows games that Steam starts are not in this list, and need no
+setting up: Steam runs them with Proton, its own Wine, and Linda reads
+them as she reads other Windows programs. What a game says to NVDA, she
+says. A launch option for each game (linda --wine-exec %command%) is not
+needed, and does no harm. Two things to know:
+
+- Many games draw their menus as a picture. Then there is nothing to read,
+  unless the game itself talks to NVDA.
+- For this, Steam starts two small helpers of Linda's inside each game. If
+  you don't want that, for a game that looks for cheats for example, turn
+  it off at the end of the Audio Games page: "Linda reads the Windows games
+  that Steam starts". Or in a terminal: sona game steam off. Then close
+  Steam with Exit Steam and start it again.
+
 
 TeamTalk sound packs
 --------------------

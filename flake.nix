@@ -2654,6 +2654,8 @@
               # Sona's starting settings (checks/voice-chat-test.sh).
               bash ${./checks/voice-chat-test.sh} ${sonaTestRoot}
               python3 ${./checks/desktops-manager-test.py} ${sonaTestRoot}
+              # Linda in the Windows games that Steam starts.
+              python3 ${./checks/steam-reads-test.py} ${sonaTestRoot}
               python3 ${./checks/manager-backends-test.py} ${sonaTestRoot}
               # Get Software's categories: where known packages go, libraries
               # left out but found by a search, Sona's picks first, Control+J

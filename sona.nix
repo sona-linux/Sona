@@ -1562,6 +1562,21 @@ in
 
   # Steam, with the extra parts games need.
   programs.steam.enable = have "steam";
+  # Linda reads the Windows games in it too. Steam runs them (with Proton) in
+  # a container, which she can't get into from outside; her way in is a
+  # launch option that a person would have to type in for every game
+  # (linda --wine-exec %command%). So Steam starts with what that option
+  # sets, and every game has it. The Wine folder named here isn't there:
+  # Linda then keeps her helpers in her own folder and touches no other.
+  # Off: Sona Manager, Audio Games (STEAM_WITHOUT_LINDA in sona-tools/sona).
+  programs.steam.package = pkgs.steam.override {
+    extraPreBwrapCmds = ''
+      if [ ! -e "$HOME/.config/sona/steam-without-linda" ] && command -v linda > /dev/null; then
+        eval "$(WINEPREFIX=/var/empty/linda STEAM_COMPAT_DATA_PATH= timeout 20 linda --wine-exec \
+          ${pkgs.runtimeShell} -c 'declare -px PROTON_REMOTE_DEBUG_CMD PRESSURE_VESSEL_FILESYSTEMS_RO WINE_HOST_XDG_RUNTIME_DIR WINEPATH' 2> /dev/null)"
+      fi
+    '';
+  };
   # GameMode, which speeds the computer up while a game runs.
   programs.gamemode.enable = have "steam";
 
