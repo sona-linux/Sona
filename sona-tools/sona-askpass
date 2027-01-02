@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""sona-askpass: the window in which ssh and git ask for a password.
+
+    sona-askpass "Enter passphrase for key '/home/sona/.ssh/id_ed25519': "
+
+ssh, ssh-add and git start the program that SSH_ASKPASS names (sona-tools.nix
+sets it) when they need something from the person and there is no terminal to
+ask in. git starts it in a terminal too. What they ask is the argument, and
+the answer goes to their standard output:
+
+    Password needed       (its title; or "Name needed", or "Question")
+    what is asked, in the program's own words
+    Password (Alt+P), with Show password (Alt+S)
+    Cancel (or Escape) and OK (or Enter)
+
+A user name and the answer to "yes or no" are shown as they are typed. With
+SSH_ASKPASS_PROMPT=confirm, ssh asks for no more than Yes or No, and with
+SSH_ASKPASS_PROMPT=none it only tells something, such as to touch a security
+key, and closes the window itself. Cancel and No end with exit status 1.
+
+The answer is written nowhere else, and the field is emptied at once.
+
+Before January 2027 this was NixOS's own choice, x11-ssh-askpass. It draws
+its window itself, gives screen readers nothing, and keeps the keyboard to
+itself: Linda did not even say that it was there. (On a computer with KDE it
+is KDE's window, ksshaskpass, as before.)
+"""
+
+import os
+import re
+import signal
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gtk  # noqa: E402
+
+
+def plain(prompt):
+    """What is asked, without the quotes round names and the colon after it."""
+    text = re.sub(r"(?<!\w)(['\"])([^'\"\n]+)\1(?!\w)", r"\2", prompt).strip()
+    text = text.rstrip(":").rstrip() or "A program asks for a password"
+    return text if text.endswith((".", "!", "?", ")")) else text + "."
+
+
+def kind_of(prompt, hint):
+    """(title, the field's label, whether what is typed stays hidden); the
+    label is None where nothing is typed."""
+    asked = prompt.lower()
+    if hint in ("confirm", "none"):
+        return ("Question" if hint == "confirm" else "Message"), None, False
+    if asked.startswith("username"):
+        return "Name needed", "_Name", False
+    if "yes/no" in asked or "type 'yes'" in asked:
+        return "Question", "_Answer", False
+    if "passphrase" in asked:
+        return "Passphrase needed", "_Passphrase", True
+    return "Password needed", "_Password", True
+
+
+class AskWindow(Gtk.Window):
+    def __init__(self, prompt, hint):
+        title, label, hidden = kind_of(prompt, hint)
+        super().__init__(title=title)
+        self.answer = None
+        self.set_role("sona-askpass")
+        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.set_keep_above(True)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_resizable(False)
+        self.set_icon_name("dialog-password")
+        self.connect("destroy", Gtk.main_quit)
+        self.connect("key-press-event", self.key)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=14)
+        self.add(box)
+        box.add(Gtk.Label(label=plain(prompt), xalign=0, wrap=True, max_width_chars=60))
+
+        self.entry = None
+        if label:
+            row = Gtk.Box(spacing=8)
+            words = Gtk.Label(label=label + ":", use_underline=True, xalign=0)
+            self.entry = Gtk.Entry(visibility=not hidden, activates_default=True, width_chars=30)
+            self.entry.get_accessible().set_name(label.replace("_", ""))
+            words.set_mnemonic_widget(self.entry)
+            row.pack_start(words, False, False, 0)
+            row.pack_start(self.entry, True, True, 0)
+            box.add(row)
+        if hidden:
+            self.entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            show = Gtk.CheckButton.new_with_mnemonic("_Show " + label.replace("_", "").lower())
+            show.connect("toggled", lambda b: self.entry.set_visibility(b.get_active()))
+            box.add(show)
+
+        buttons = Gtk.ButtonBox(layout_style=Gtk.ButtonBoxStyle.END, spacing=8)
+        box.add(buttons)
+        names = {"confirm": ("_No", "_Yes"), "none": ("_Close",)}.get(hint, ("_Cancel", "_OK"))
+        for name in names:
+            button = Gtk.Button.new_with_mnemonic(name)
+            button.connect("clicked", lambda _b, n=name: self.end(n in ("_Yes", "_OK")))
+            button.set_can_default(True)
+            buttons.add(button)
+        self.set_default(button)
+        self.first = self.entry or button
+
+    def end(self, agreed):
+        if agreed:
+            self.answer = self.entry.get_text() if self.entry else "yes"
+        if self.entry:
+            self.entry.set_text("")
+        self.destroy()
+
+    def key(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.end(False)
+            return True
+        return False
+
+    def appear(self):
+        self.first.grab_focus()
+        self.show_all()
+        try:
+            gi.require_version("GdkX11", "3.0")
+            from gi.repository import GdkX11
+            # "Now", by the X server's clock: the program that asks may be
+            # one in the background, and the window manager gives a window
+            # the keyboard only if told it is the newest thing asked for.
+            self.present_with_time(GdkX11.x11_get_server_time(self.get_window()))
+        except (ValueError, ImportError, TypeError, AttributeError):
+            self.present()
+
+
+def main():
+    # Control+C in the terminal that git runs in closes the window too.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    prompt = " ".join(sys.argv[1:])
+    if prompt in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if not Gtk.init_check(None)[0]:
+        # git goes on to ask in the terminal.
+        print("sona-askpass: there is no screen to ask on", file=sys.stderr)
+        return 1
+    window = AskWindow(prompt, os.environ.get("SSH_ASKPASS_PROMPT", ""))
+    window.appear()
+    Gtk.main()
+    if window.answer is None:
+        return 1
+    print(window.answer, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

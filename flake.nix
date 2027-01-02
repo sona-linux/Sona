@@ -2543,6 +2543,10 @@
                 && !builtins.elem "marco" (namesIn deskKde)
                 && builtins.elem "linda" (namesIn deskKde))
               "KDE alone does not start KDE with Linda's key service, or still has MATE";
+            assert lib.assertMsg (lib.all (cfg: lib.hasSuffix "/bin/sona-askpass" cfg.programs.ssh.askPassword)
+                  [ deskNone deskSona deskMate deskLindeck ]
+                && lib.hasSuffix "/bin/ksshaskpass" deskKde.programs.ssh.askPassword)
+              "ssh and git ask for passwords in a window that a screen reader cannot read";
             assert lib.assertMsg (lib.all (name: !deskKde.systemd.user.services.${name}.restartIfChanged)
                   [ "at-spi-dbus-bus" "speech-dispatcher" "pipewire" "pipewire-pulse" "wireplumber" ]
                 && !deskKde.systemd.services.linda-keyd.restartIfChanged
@@ -3569,6 +3573,26 @@
               export HOME=$TMPDIR/t/home
               dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
                 ${python}/bin/python3 ${./checks/first-start-window-test.py} ${./.} \
+                ${pkgs.xvfb}/bin/Xvfb ${pkgs.xdotool}/bin/xdotool ${pkgs.dbus}/bin/dbus-daemon \
+                ${pkgs.at-spi2-core} $TMPDIR/t ${pkgs.marco}/bin/marco
+              touch $out
+            '';
+          # The window in which ssh and git ask for a password (sona-askpass),
+          # started by the real ssh-add and git, and read as a screen reader
+          # reads it, on a hidden display (checks/askpass-window-test.py).
+          #     nix build -L .#checks.x86_64-linux.askpass-window
+          askpass-window =
+            let python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ps.pyatspi ]);
+            in pkgs.runCommand "sona-askpass-window-check" {
+              nativeBuildInputs = [ pkgs.dbus pkgs.openssh pkgs.git ];
+              GI_TYPELIB_PATH = lib.concatMapStringsSep ":" (x: "${x}/lib/girepository-1.0")
+                [ pkgs.gtk3 pkgs.pango.out pkgs.gdk-pixbuf pkgs.atk pkgs.harfbuzz pkgs.glib.out
+                  pkgs.gobject-introspection pkgs.at-spi2-core ];
+              XDG_DATA_DIRS = "${pkgs.adwaita-icon-theme}/share:${pkgs.hicolor-icon-theme}/share:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:${pkgs.marco}/share/gsettings-schemas/${pkgs.marco.name}:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.mate-desktop}/share/gsettings-schemas/${pkgs.mate-desktop.name}";
+            } ''
+              mkdir -p $TMPDIR/t
+              dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
+                ${python}/bin/python3 ${./checks/askpass-window-test.py} ${./sona-tools/sona-askpass} \
                 ${pkgs.xvfb}/bin/Xvfb ${pkgs.xdotool}/bin/xdotool ${pkgs.dbus}/bin/dbus-daemon \
                 ${pkgs.at-spi2-core} $TMPDIR/t ${pkgs.marco}/bin/marco
               touch $out

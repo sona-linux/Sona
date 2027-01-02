@@ -7,6 +7,34 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+January 2, 2027
+---------------
+
+- When ssh or git needs a password, a passphrase or a user name, the window
+  that asks for it is read out now. Until now a window came up that gave
+  screen readers nothing, not even that it was there, and it kept the
+  keyboard to itself. git opened it from a terminal too, for instance at
+  git push. Enter answers and Escape cancels. It works from your next log
+  in. On a computer with KDE it is KDE's own window, as before.
+- Folders in a cloud account or on a server: what you type while a folder
+  is still opening waits for it now, so that it can't hit a file in the
+  list you came from. The keyboard is on a new folder, on a copy and on a
+  file with a new name as soon as Files says that it is done. Before, it
+  stayed on another line, and Enter opened that one. When OneDrive or
+  Google Drive is busy, a folder comes late instead of giving an error,
+  and a big file that takes the service long to store isn't sent again and
+  again. The Menu key doesn't wait for the service either. If a service
+  stops answering while you delete, rename or make something there, Files
+  says after 5 seconds that it waits, and after a minute you can go on. If it
+  is done later after all, Files says that too. The Desktop goes on after 3
+  seconds, if one of its shortcuts leads to such a folder.
+- On the Desktop and in Files, Enter and the arrow keys now also work in
+  the moment after a menu was closed. Before, a quick Down was lost there,
+  and a Delete right after it moved the wrong file to the trash. And if a
+  copy ends while a menu is open, what you choose in the menu is still done
+  with the file that you opened it on.
+
+
 January 1, 2027
 ---------------
 

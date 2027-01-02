@@ -199,6 +199,8 @@ own programs to join them:
                   authentication agent, built on polkit's own agent
                   library (it was polkit-gnome's window, last released
                   in 2011)
+  sona-askpass    the window in which ssh and git ask for a password or a
+                  name; SSH_ASKPASS names it (KDE has its own)
   sona-keyboard   Num Lock, sticky keys, slow keys, bounce keys and mouse
                   keys, set straight in the X keyboard (XKB); a small C
                   program, like sona-super-tap (it was xkbset and

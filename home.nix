@@ -212,10 +212,15 @@ in
       # chosen in Add a cloud account or Change the selected account; "/"
       # is the whole other computer. "-": no file, start at the top.
       EnvironmentFile = "-%h/.config/sona/cloud/%i.env";
-      # Bounded waits, so a service that stops answering (OneDrive
-      # throttling, say) gives an error instead of leaving every program
-      # that looks in the folder waiting for ever.
-      ExecStart = "${pkgs.rclone}/bin/rclone mount %i:\${SONA_CLOUD_FOLDER} %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m --contimeout 15s --timeout 60s --low-level-retries 3";
+      # A service that can't be reached gives an error after 15 seconds a
+      # try, not after a minute. rclone's other limits stay as they are. With
+      # fewer tries (--low-level-retries), a busy OneDrive, and Google Drive
+      # on the key that all of rclone shares, gave an error instead of coming
+      # late. With a shorter --timeout, a big file was sent again and again
+      # to a server that needs more than that to store it. So a service that
+      # stops answering in the middle can take many minutes: Sona Files and
+      # the Desktop don't wait that long for it (patiently in sona-desktop).
+      ExecStart = "${pkgs.rclone}/bin/rclone mount %i:\${SONA_CLOUD_FOLDER} %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m --contimeout 15s";
       ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
       ExecStopPost = "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i";
       Restart = "on-failure";
