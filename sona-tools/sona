@@ -91,6 +91,13 @@ Terminal:
                          or a folder, each in its own folder so TeamTalk lists
                          it (also: teamtalk-sounds list, teamtalk-sounds
                          remove NAME, teamtalk-sounds folder)
+    sona cloud           list your cloud accounts; sona cloud folder NAME
+                         FOLDER changes the folder on this computer where one
+                         shows up (also on another drive; cloud instead of
+                         FOLDER: back to the Cloud folder); sona cloud way
+                         NAME needed (or keep, small or look) changes how it
+                         works (sona cloud way says what they mean); sona
+                         cloud close NAME and sona cloud open NAME
     sona community       programs made by Sona's community, not checked by
                          the Sona team, for your account only: community
                          list, search WORDS, install NAME, remove NAME,
@@ -284,7 +291,7 @@ MANAGER_TOPICS = [
     ("network", "Network",
      "network wifi wi-fi internet ethernet wired connection hotspot vpn tailscale ip address"),
     ("cloud", "Cloud Folders",
-     "cloud folders google drive dropbox onedrive nextcloud rclone sync"),
+     "cloud folders google drive dropbox onedrive nextcloud rclone sync external drive"),
     ("accounts", "Accounts",
      "accounts users user password change password add user admin administrator auto login autologin"),
     ("family", "Family", "family kids children child parent screen reader play mode"),
@@ -4459,11 +4466,12 @@ CLOUD_FOLDERS = os.path.expanduser("~/.config/sona/cloud")
 
 
 def cloud_folder_question(kind):
-    """The question for the start folder, in the words of each kind."""
+    """The question for the start folder, in the words of each kind. It is
+    a folder inside the account, and not the one on this computer."""
     if kind == "sftp":
-        return ("Start in which folder (leave empty for the user's home folder; "
-                "type / for the whole computer):")
-    return "Start in which folder (leave empty for the top of the account):"
+        return ("Start in which folder of the other computer (leave empty for the "
+                "user's home folder; type / for the whole computer):")
+    return "Start in which folder of the account (leave empty for its top):"
 
 
 def cloud_folder_file(name):
@@ -4501,6 +4509,129 @@ def cloud_set_folder(name, folder):
     with open(path + ".new", "w") as f:
         f.write(f'SONA_CLOUD_FOLDER="{quoted}"\n')
     os.replace(path + ".new", path)
+
+
+# Where an account shows up on this computer, and how it works there: a
+# choice of its own, kept beside the file above (sona_cloud.py says how).
+# An account without one is in Cloud, with the service it always had.
+CLOUD_PLACE_QUESTION = ("_Folder on this computer where it shows up (leave empty for Cloud, "
+                        "in your home folder):")
+CLOUD_WAY_QUESTION = "_How it works:"
+CLOUD_PLACES = None
+
+
+def cloud_places():
+    """sona_cloud.py: where accounts show up, and its rules. Loaded once."""
+    global CLOUD_PLACES
+    if CLOUD_PLACES is None:
+        import importlib.machinery
+        import importlib.util
+        here = os.path.dirname(os.path.realpath(__file__))
+        for path in (os.path.join(here, "..", "share", "sona", "sona_cloud.py"),
+                     os.path.join(here, "sona_cloud.py")):
+            if os.path.exists(path):
+                loader = importlib.machinery.SourceFileLoader("sona_cloud", path)
+                spec = importlib.util.spec_from_loader("sona_cloud", loader)
+                module = importlib.util.module_from_spec(spec)
+                loader.exec_module(module)
+                CLOUD_PLACES = module
+                break
+        else:
+            raise RuntimeError("Cloud Storage's part of Sona Manager is missing.")
+    return CLOUD_PLACES
+
+
+def cloud_has_choice(name):
+    return os.path.exists(os.path.join(CLOUD_FOLDERS, name + ".place.json"))
+
+
+def cloud_choice(name):
+    """What was chosen for an account: {"way", "folder", "drive"}."""
+    places, usual = cloud_places(), {"way": "needed", "folder": "", "drive": None}
+    try:
+        return places.load(name) or usual
+    except places.Refused:
+        return dict(usual, broken=True)    # a new choice is written over it
+
+
+def cloud_place(name):
+    """The folder on this computer where an account shows up."""
+    if cloud_has_choice(name):
+        return cloud_places().place(name)
+    return os.path.join(CLOUD_DIR, name)
+
+
+def cloud_choose(name, place, way, others=None):
+    """A new choice, checked. Raises RuntimeError with what is wrong. An
+    unchanged folder isn't checked: its drive may be away just now."""
+    places, now = cloud_places(), cloud_choice(name)
+    if way not in places.WAY_NAMES:
+        raise RuntimeError("The ways an account can work are: "
+                           + ", ".join(places.WAY_NAMES) + ".")
+    if not now.get("broken") and place.strip() == (cloud_place(name) if now["folder"] else ""):
+        return dict(now, way=way)
+    if others is None:
+        others = [n for n in cloud_settings() if n != name]
+    try:
+        folder, drive = places.choose(name, place, [(n, cloud_place(n)) for n in others],
+                                      cloud_place(name))
+    except places.Refused as e:
+        raise RuntimeError(str(e)) from None
+    return {"way": way, "folder": folder, "drive": drive}
+
+
+def cloud_choose_problem(name, place, way, others):
+    """For the forms: what is wrong with a choice, or None."""
+    try:
+        cloud_choose(name, place, way, others)
+    except (RuntimeError, OSError) as e:
+        return str(e)
+    return None
+
+
+def cloud_way_words(way):
+    return next(f"{label}: {means}" for w, label, means in cloud_places().WAYS if w == way)
+
+
+def cloud_where(name, shown):
+    """Where an account shows up, on its line in the list."""
+    if not cloud_has_choice(name):
+        return "in the Cloud folder" if shown else "not showing as a folder yet"
+    places, choice, path = cloud_places(), cloud_choice(name), cloud_place(name)
+    state = places.state(name)
+    where = f"in {path}" if choice["folder"] else "in the Cloud folder"
+    if not shown:
+        if choice["drive"] and not places.find_drive(choice["drive"], choice["folder"]):
+            where = (f"waiting for the drive {choice['drive']['name']}, shows up {where} "
+                     "when it is plugged in")
+        elif state.get("state") == "problem":
+            where = f"not showing {where}: {state.get('words', '').rstrip('.')}"
+        else:
+            where = f"not showing {where} yet"
+    return where + ("" if choice["way"] == "needed"
+                    else ", " + places.WAY_NAMES[choice["way"]])
+
+
+def cloud_chosen():
+    """The accounts with a choice of their own."""
+    try:
+        return sorted(f[:-len(".place.json")] for f in os.listdir(CLOUD_FOLDERS)
+                      if f.endswith(".place.json"))
+    except OSError:
+        return []
+
+
+def cloud_folders_chosen():
+    """The folders outside Cloud that accounts show up in."""
+    return [cloud_place(n) for n in cloud_chosen() if cloud_choice(n)["folder"]]
+
+
+def unmount_part(part):
+    """Close an open part of a drive (udisksctl, as this person). The cloud
+    accounts that show up on it let go first, and wait for it then."""
+    cloud_places().leave(part["mounts"])
+    return subprocess.run(["udisksctl", "unmount", "-b", part["path"]],
+                          capture_output=True, text=True)
 
 
 def cloud_try(name, folder, timeout=90):
@@ -4732,14 +4863,17 @@ def cloud_accounts():
         name, kind = line.split(":", 1)
         kind = kind.strip()
         found.append((name.strip(), kinds.get(kind, kind),
-                      os.path.ismount(os.path.join(CLOUD_DIR, name.strip()))))
-    google_note_sync(found, cloud_own_keys() if any(k == GOOGLE_DRIVE for _, k, _ in found)
+                      os.path.ismount(cloud_place(name.strip()))))
+    google_note_sync([a for a in found if not cloud_choice(a[0])["folder"]],
+                     cloud_own_keys() if any(k == GOOGLE_DRIVE for _, k, _ in found)
                      else frozenset())
     return found
 
 
 def cloud_unit(name):
-    return f"sona-cloud@{name}.service"
+    """The service that shows an account (home.nix): the one it always had,
+    or the one for accounts with a choice of their own."""
+    return f"sona-cloud{'-place' if cloud_has_choice(name) else ''}@{name}.service"
 
 
 SYSTEMD_USER_DIR = os.path.expanduser("~/.config/systemd/user")
@@ -4749,10 +4883,11 @@ def cloud_unlink(name):
     """Take away the links that start an account at login. The one at the
     top is left over from older Sona versions (see cloud_link)."""
     for d in (SYSTEMD_USER_DIR, os.path.join(SYSTEMD_USER_DIR, "default.target.wants")):
-        try:
-            os.remove(os.path.join(d, cloud_unit(name)))
-        except OSError:
-            pass
+        for unit in (f"sona-cloud@{name}.service", f"sona-cloud-place@{name}.service"):
+            try:
+                os.remove(os.path.join(d, unit))
+            except OSError:
+                pass
 
 
 def cloud_link(name):
@@ -4764,20 +4899,45 @@ def cloud_link(name):
     cloud_unlink(name)
     wants = os.path.join(SYSTEMD_USER_DIR, "default.target.wants")
     os.makedirs(wants, exist_ok=True)
-    os.symlink(os.path.join(SYSTEMD_USER_DIR, "sona-cloud@.service"),
-               os.path.join(wants, cloud_unit(name)))
+    unit = cloud_unit(name)
+    os.symlink(os.path.join(SYSTEMD_USER_DIR, unit.partition("@")[0] + "@.service"),
+               os.path.join(wants, unit))
     subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
 
 
 def cloud_show(name, log=print):
-    """Show an account as a folder in ~/Cloud, from now on at every login."""
+    """Show an account as a folder in ~/Cloud, or where its person chose,
+    from now on at every login."""
     unit = cloud_unit(name)
     cloud_link(name)
     r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True,
                        text=True)
+    state = cloud_places().state(name) if cloud_has_choice(name) else {}
     if r.returncode != 0:
-        raise RuntimeError("Couldn't show it as a folder: " + r.stderr.strip())
+        raise RuntimeError("Couldn't show it as a folder: "
+                           + (state.get("state") == "problem" and state.get("words")
+                              or r.stderr.strip()))
+    choice = cloud_choice(name)
+    if state.get("state") == "waiting" and choice["drive"]:
+        return (f"{name} waits for the drive {choice['drive']['name']}. Plug it in, and {name} "
+                f"shows up by itself, in {cloud_place(name)}.")
+    if choice["folder"]:
+        return f"{name} is in {cloud_place(name)}."
     return f"{name} is in the Cloud folder in your home folder."
+
+
+def cloud_close(name):
+    """Close an account's folder for now: to unplug its drive, or to be sure
+    nothing is changed."""
+    r = subprocess.run(["systemctl", "--user", "stop", cloud_unit(name)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"Couldn't close {name}: " + r.stderr.strip())
+    waiting = cloud_places().not_uploaded(name)
+    return (f"{name} is closed. It opens again when you choose Open the selected account, or "
+            "when you log in again."
+            + (" " + ("1 changed file is" if waiting == 1 else f"{waiting} changed files are")
+               + " not uploaded yet, and will be when it is open again." if waiting else ""))
 
 
 # The settings of an account that are passwords.
@@ -4845,6 +5005,13 @@ def cloud_sign_in(name):
     return None
 
 
+def cloud_again(name):
+    """Where an account is after a change, or will be."""
+    if cloud_choice(name)["folder"]:
+        return cloud_where(name, os.path.ismount(cloud_place(name)))
+    return "in the Cloud folder again"
+
+
 def cloud_use_google_key(name, client_id, secret, log=print):
     """Change the Google key a Google Drive account signs in with, and sign
     it in again. Empty client_id and secret go back to rclone's shared key.
@@ -4886,19 +5053,26 @@ def cloud_use_google_key(name, client_id, secret, log=print):
     cloud_show(name, log)
     cloud_accounts()  # the note in the Cloud folder follows
     if client_id:
-        return (f"{name} now uses your own Google key, and is in the Cloud folder "
-                "again. It should be quick from now on.")
-    return f"{name} uses rclone's shared key again, and is in the Cloud folder again."
+        return (f"{name} now uses your own Google key, and is {cloud_again(name)}. "
+                "It should be quick from now on.")
+    return f"{name} uses rclone's shared key again, and is {cloud_again(name)}."
 
 
-def cloud_add(name, kind, settings, log=print, google_key=None, folder=""):
+def cloud_add(name, kind, settings, log=print, google_key=None, folder="", place="",
+              way="needed"):
     """Set up an rclone account. With "browser" sign-in, rclone opens the
     web browser and waits for you to sign in there. google_key: (client
     ID, client secret) of the person's own, for Google Drive. folder: the
     folder of the account its folder in Cloud starts in ("" for its own
-    start)."""
+    start). place: the folder on this computer where it shows up ("" for
+    Cloud). way: how it works (sona_cloud.py, WAYS)."""
+    try:
+        choice = cloud_choose(name, place, way)
+    except RuntimeError as e:
+        raise RuntimeError(f"Couldn't add it: {str(e).rstrip('.')}. Nothing was added.") \
+            from None
     if kind == "drive" and google_key:
-        return cloud_add_with_google_key(name, *google_key, log=log)
+        return cloud_add_with_google_key(name, *google_key, log=log, choice=choice)
     cmd = ["rclone", "config", "create", name, kind]
     # Passwords never go on a command line, where everyone on the computer
     # could read them while rclone runs. They are scrambled the way rclone
@@ -4943,6 +5117,7 @@ def cloud_add(name, kind, settings, log=print, google_key=None, folder=""):
             raise RuntimeError(f"Couldn't add it: {problem}. Nothing was added.")
     try:
         cloud_set_folder(name, folder)
+        cloud_places().save(name, choice)
     except OSError as e:
         subprocess.run(["rclone", "config", "delete", name], capture_output=True)
         raise RuntimeError(f"Couldn't add it: the start folder couldn't be saved ({e}).") \
@@ -4954,7 +5129,7 @@ def cloud_add(name, kind, settings, log=print, google_key=None, folder=""):
     return done
 
 
-def cloud_add_with_google_key(name, client_id, secret, log=print):
+def cloud_add_with_google_key(name, client_id, secret, log=print, choice=None):
     """A Google Drive account that signs in with the person's own key. The
     account is made without signing in first, so that the key goes into
     rclone's settings file and not onto a command line; then it signs in."""
@@ -4977,15 +5152,18 @@ def cloud_add_with_google_key(name, client_id, secret, log=print):
     if problem:
         subprocess.run(["rclone", "config", "delete", name], capture_output=True)
         raise RuntimeError(f"Couldn't add it: {problem}. Nothing was added.")
+    cloud_places().save(name, choice)
     done = cloud_show(name, log)
     cloud_accounts()
     return done + " It uses your own Google key, so it should be quick."
 
 
-def cloud_change(name, settings, folder, log=print):
+def cloud_change(name, settings, folder, log=print, place=None, way=None):
     """Change an account's settings (host, port, user, password and so on)
     and the folder it starts in. settings: {setting: new value}, with None
     to take a setting away; passwords come as typed and are scrambled here.
+    place: the folder on this computer where it shows up, and way: how it
+    works (None: as they are).
     The new settings are tried before its folder in Cloud is opened again;
     if they don't work, the account is left exactly as it was."""
     now = cloud_settings().get(name)
@@ -5008,22 +5186,40 @@ def cloud_change(name, settings, folder, log=print):
             new[k] = v
     before = {k: now.get(k) for k in new}
     old_folder = cloud_folder(name)
-    if not new and folder == old_folder:
+    places, old_choice = cloud_places(), cloud_choice(name)
+    choice = old_choice
+    if place is not None or way is not None:
+        if place is None:
+            place = cloud_place(name) if old_choice["folder"] else ""
+        try:
+            choice = cloud_choose(name, place, way or old_choice["way"])
+        except RuntimeError as e:
+            raise RuntimeError(f"Nothing was changed: {e}") from None
+    if not new and folder == old_folder and choice == old_choice:
         return f"Nothing to change: {name} already has those settings."
+    if choice["way"] == "look" and old_choice["way"] != "look" and places.not_uploaded(name):
+        raise RuntimeError("Nothing was changed: files you changed are still being uploaded, and "
+                           "couldn't be any more. Wait a few minutes, then try again.")
     unit = cloud_unit(name)
-    shown = os.path.ismount(os.path.join(CLOUD_DIR, name))
+    shown = os.path.ismount(cloud_place(name))
+    waited = places.state(name).get("state") == "waiting" if cloud_has_choice(name) else False
     # Its folder is closed while it changes: the program behind it writes
     # the account back into the same settings file when it renews a sign in.
     subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
 
     def put_back():
+        if cloud_unit(name) != unit or choice != old_choice:
+            subprocess.run(["systemctl", "--user", "stop", cloud_unit(name)],
+                           capture_output=True)
         try:
             if before:
                 cloud_set_hidden(name, before)
             cloud_set_folder(name, old_folder)
+            if choice != old_choice:
+                places.save(name, old_choice)
         except (OSError, ValueError, KeyError):
             pass
-        if shown:
+        if shown or waited:
             try:
                 cloud_show(name, log)
             except RuntimeError:
@@ -5035,26 +5231,38 @@ def cloud_change(name, settings, folder, log=print):
         put_back()
         raise RuntimeError(f"Nothing was changed: the settings couldn't be saved ({e}).") \
             from None
-    problem = cloud_try(name, folder)
+    # Only another place or way: the account itself is as it was.
+    problem = cloud_try(name, folder) if new or folder != old_folder else None
     if problem:
         put_back()
         raise RuntimeError(f"Nothing was changed: {problem}. {name} works the way it "
                            "did before.")
     try:
         cloud_set_folder(name, folder)
+        if choice != old_choice:
+            places.save(name, choice)
     except OSError as e:
         put_back()
         raise RuntimeError(f"Nothing was changed: the start folder couldn't be saved "
                            f"({e}).") from None
     try:
-        cloud_show(name, log)
+        done = cloud_show(name, log)
     except RuntimeError as e:
         put_back()
         raise RuntimeError(f"Nothing was changed: {str(e).rstrip('.')}. {name} works "
                            "the way it did before.") from None
     where = (" It starts at the top of the other computer." if folder == "/"
              else f" It starts in {folder}." if folder else "")
-    return f"{name} is changed, and is in the Cloud folder again.{where}"
+    if choice["folder"] and not old_choice["folder"]:
+        try:
+            os.rmdir(os.path.join(CLOUD_DIR, name))    # only when it is empty
+        except OSError:
+            pass
+    if choice == old_choice and not choice["folder"]:
+        return f"{name} is changed, and is in the Cloud folder again.{where}"
+    return f"{name} is changed. {done}{where}" + (
+        "" if choice["way"] == old_choice["way"]
+        else f" It works like this now: {cloud_way_words(choice['way'])}.")
 
 
 def cloud_remove(name):
@@ -5062,8 +5270,11 @@ def cloud_remove(name):
     cloud_unlink(name)
     subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
     subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+    # A folder its person chose is theirs: it stays, empty as it was.
+    chosen = cloud_choice(name)["folder"] and cloud_place(name)
     try:
         cloud_set_folder(name, "")
+        cloud_places().save(name, None)
     except OSError:
         pass
     try:
@@ -5071,7 +5282,55 @@ def cloud_remove(name):
     except OSError:
         pass
     return f"{name} is removed from this computer. Nothing in the account itself was "\
-           "deleted."
+           "deleted." + (f" The folder {chosen} is still there."
+                         if chosen and os.path.isdir(chosen) else "")
+
+
+CLOUD_SAY = """Say it like this:
+sona cloud                          lists your cloud accounts
+sona cloud folder NAME FOLDER       the folder on this computer where it shows up
+sona cloud folder NAME cloud        back to the Cloud folder
+sona cloud way NAME WAY             how it works; WAY is needed, keep, small or look
+sona cloud close NAME               closes its folder, for example to unplug a drive
+sona cloud open NAME                opens it again
+To add an account, use Sona Manager, Cloud Storage."""
+
+
+def cloud_cli(args):
+    """sona cloud: the accounts, where they show up and how they work."""
+    if not shutil.which("rclone"):
+        print("Cloud Storage isn't installed. To put it back: sona add cloud-storage")
+        return 1
+    if not args:
+        found = cloud_accounts()
+        for name, kind, shown in found:
+            print(f"{name}, {kind}, {cloud_where(name, shown)}")
+        if not found:
+            print("No cloud accounts yet. Add one in Sona Manager, Cloud Storage.")
+        return 0
+    what, rest = args[0], args[1:]
+    if (what, len(rest)) not in (("folder", 2), ("way", 2), ("close", 1), ("open", 1)):
+        if what == "way":
+            for way, _, _ in cloud_places().WAYS:
+                print(f"{way}: {cloud_way_words(way)}")
+        else:
+            print(CLOUD_SAY)
+        return 2
+    name = rest[0]
+    if name not in cloud_settings():
+        print(f"There is no cloud account called {name}. To list them: sona cloud")
+        return 1
+    if what == "folder":
+        # A path as it is typed in a terminal, from where the person is.
+        place = "" if rest[1] == "cloud" else os.path.abspath(os.path.expanduser(rest[1]))
+        print(cloud_change(name, {}, cloud_folder(name), place=place))
+    elif what == "way":
+        print(cloud_change(name, {}, cloud_folder(name), way=rest[1]))
+    elif what == "close":
+        print(cloud_close(name))
+    else:
+        print(cloud_show(name))
+    return 0
 
 
 # ---------- hardware ----------
@@ -9278,6 +9537,11 @@ def drive_stop(uuid, log):
         raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
     still = False
     if folder.startswith(MEDIA_DIR + "/") and os.path.ismount(folder):
+        # Cloud accounts that show up on it let go first (root does it for
+        # them here); each waits for the drive then (sona_cloud.py).
+        for m in reversed(cloud_places().mounts()):
+            if m["kind"] == "fuse.rclone" and m["at"].startswith(folder + "/"):
+                subprocess.run(["umount", "-l", m["at"]], capture_output=True, timeout=120)
         still = subprocess.run(["umount", folder], capture_output=True,
                                timeout=120).returncode != 0
     if folder.startswith(MEDIA_DIR + "/") and not still:
@@ -9596,12 +9860,13 @@ def disk_report():
                        ("Cache (temporary files programs keep)", os.path.join(home, ".cache"))):
         rows.append((name, size_text(folder_size(path))))
     sizes = []
+    clouds = cloud_folders_chosen()
     for d in os.listdir(home):
         p = os.path.join(home, d)
-        # The Cloud folder is left out: what is in it is in the cloud
-        # accounts, not on this computer.
-        if (os.path.isdir(p) and not os.path.islink(p) and not d.startswith(".")
-                and p != CLOUD_DIR):
+        # The Cloud folder is left out, and so is a folder an account shows
+        # up in: what is in it is in the cloud account, not on this computer.
+        if (p not in clouds and os.path.isdir(p) and not os.path.islink(p)
+                and not d.startswith(".") and p != CLOUD_DIR):
             sizes.append((folder_size(p), d))
     for size, d in sorted(sizes, reverse=True)[:12]:
         if size:
@@ -12839,14 +13104,16 @@ def rsync_only(path):
     return "--exclude=/" + path
 
 
-def store_links(home, name, log):
+def store_links(home, name, log, leave=()):
     """rsync options that leave the links into the Nix store in one home
     folder out of a backup. Those are Sona's own files, the README and
     What's new on every Sona Desktop: every Sona computer has its own, and a
     copy of one, put back by Restore My Files, would take the link's place
-    and stop Sona's later versions of the file arriving."""
+    and stop Sona's later versions of the file arriving. leave: folders
+    that are not looked into."""
     out = []
     for folder, dirs, files in os.walk(os.path.join(home, name)):
+        dirs[:] = [d for d in dirs if os.path.join(folder, d) not in leave]
         for n in dirs + files:
             path = os.path.join(folder, n)
             if os.path.islink(path) and os.path.realpath(path).startswith("/nix/store/"):
@@ -12900,8 +13167,14 @@ def backup_files(dest, log):
             # --copy-links: what a link points to is copied, not the link:
             # a USB stick can't hold links at all. Sona's own links (the
             # README and What's new on every Sona Desktop) are left out.
+            # A cloud account that shows up in one of these folders is left
+            # out: copying it would download all of it.
+            clouds = [p for p in cloud_folders_chosen() if p.startswith(src + "/")]
+            for p in clouds:
+                log(f"Not copied, because it is a cloud account: {p}")
             code = run_logged(["rsync", "-a", "--copy-links",
-                               *store_links(home, name, log), src, target], log,
+                               *(rsync_only(os.path.relpath(p, home)) for p in clouds),
+                               *store_links(home, name, log, clouds), src, target], log,
                               codes=True)
             if code == 0:
                 done.append(name)
@@ -15763,6 +16036,15 @@ def cli(argv):
                   "without sudo.")
             return 2
         return community_module().cli(argv[1:])
+    if argv[0] == "cloud":
+        if os.geteuid() == 0:
+            print("Cloud accounts belong to one person. Run this as yourself, without sudo.")
+            return 2
+        try:
+            return cloud_cli(argv[1:])
+        except (RuntimeError, OSError) as e:
+            print(f"Error: {e}")
+            return 1
     if argv[0] == "package":
         # For this person only, as Sona Community's programs: never as root.
         if os.geteuid() == 0:
@@ -18726,8 +19008,8 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                       "helper is told on their phone and joins you there; it may take a few "
                       "minutes. Press Control+T in Sona Chat to talk, and again to stop.")
 
-        def choose_folder(self, title):
-            d = Gtk.FileChooserDialog(title=title, transient_for=self,
+        def choose_folder(self, title, parent=None):
+            d = Gtk.FileChooserDialog(title=title, transient_for=parent or self, modal=True,
                                       action=Gtk.FileChooserAction.SELECT_FOLDER)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button("C_hoose", Gtk.ResponseType.OK)
@@ -18875,10 +19157,11 @@ def run_gui(update=False, tab=None, fix=None, files=None):
 
         def form(self, title, fields, ok="_OK", check=None, intro=None):
             """A small dialog: fields are (label, kind, value) with kind
-            "text", "password", "check", "file" (a text box with a Browse
-            button beside it) or "choice" (a list to pick one from; its value
+            "text", "password", "check", "file" or "folder" (a text box with
+            a Browse button beside it) or "choice" (a list to pick one from; its value
             is (choices, the one picked now) with choices a list of (id,
-            words)). intro: a few words above the fields, which are also the
+            words)), or "radio" (the same, as buttons of which one is
+            pressed: the arrow keys choose). intro: a few words above the fields, which are also the
             dialog's description for a screen reader. Returns the values, or
             None."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
@@ -18889,6 +19172,13 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             grid.set_border_width(8)
             widgets = []
             first = 0
+
+            def enter_is_ok(_w, event):
+                """Enter presses OK, as in the boxes; Space chooses."""
+                if self.plain(event) and Gdk.keyval_name(event.keyval) in ("Return", "KP_Enter"):
+                    d.response(Gtk.ResponseType.OK)
+                    return True
+                return False
             if intro:
                 words = Gtk.Label(label=intro, xalign=0)
                 words.set_line_wrap(True)
@@ -18912,6 +19202,28 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
                     grid.attach(lab, 0, i, 1, 1)
                     grid.attach(w, 1, i, 1, 1)
+                elif kind == "radio":
+                    # All of them are read with the arrow keys, and no
+                    # list has to be opened first.
+                    lab = Gtk.Label.new_with_mnemonic(label)
+                    lab.set_xalign(0)
+                    w = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                    w.choices, button = [], None
+                    for ident, words in value[0]:
+                        button = Gtk.RadioButton.new_with_label_from_widget(button, words)
+                        button.get_accessible().set_name(
+                            label.replace("_", "") + " " + words)
+                        button.set_active(ident == value[1])
+                        button.connect("key-press-event", enter_is_ok)
+                        w.choices.append((ident, button))
+                        w.pack_start(button, False, False, 0)
+                    lab.set_mnemonic_widget(w)
+                    # The letter goes to the one that is chosen, and
+                    # chooses nothing itself.
+                    w.connect("mnemonic-activate", lambda box, _: next(
+                        b for _i, b in box.choices if b.get_active()).grab_focus() or True)
+                    grid.attach(lab, 0, i, 1, 1)
+                    grid.attach(w, 1, i, 2, 1)
                 else:
                     lab = Gtk.Label.new_with_mnemonic(label)
                     lab.set_xalign(0)
@@ -18924,12 +19236,15 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
                     grid.attach(lab, 0, i, 1, 1)
                     grid.attach(w, 1, i, 1, 1)
-                    if kind == "file":
+                    if kind in ("file", "folder"):
                         what = label.replace("_", "").split("(")[0].strip().rstrip(":")
+                        if kind == "folder":
+                            what = what[0].lower() + what[1:]
                         b = Gtk.Button.new_with_label("Browse")
                         b.get_accessible().set_name("Browse for the " + what)
-                        b.connect("clicked", lambda _b, w=w, what=what, d=d:
-                                  self.browse_into(w, "Choose the " + what, d))
+                        b.connect("clicked", lambda _b, w=w, what=what, d=d, kind=kind:
+                                  self.browse_into(w, "Choose the " + what, d,
+                                                   folder=kind == "folder"))
                         grid.attach(b, 2, i, 1, 1)
                 widgets.append(w)
             d.get_content_area().pack_start(grid, True, True, 0)
@@ -18939,7 +19254,9 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 if d.run() != Gtk.ResponseType.OK:
                     d.destroy()
                     return None
-                values = [w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
+                values = [next(i for i, b in w.choices if b.get_active())
+                          if isinstance(w, Gtk.Box)
+                          else w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
                           else w.get_active() if isinstance(w, Gtk.CheckButton)
                           else w.get_text() for w in widgets]
                 problem = check(values) if check else None
@@ -18948,9 +19265,16 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     return values
                 self.tell(problem, True)
 
-        def browse_into(self, entry, title, parent):
+        def browse_into(self, entry, title, parent, folder=False):
             """Pick a file and put its path in a text box. Starts in ~/.ssh,
-            which is where SSH keys live, with hidden files shown."""
+            which is where SSH keys live, with hidden files shown. folder:
+            pick a folder, starting where the drives are if there are any."""
+            if folder:
+                got = self.choose_folder(title, parent)
+                if got:
+                    entry.set_text(got)
+                entry.grab_focus()
+                return
             d = Gtk.FileChooserDialog(title=title, transient_for=parent, modal=True,
                                       action=Gtk.FileChooserAction.OPEN)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
@@ -24573,12 +24897,17 @@ def run_gui(update=False, tab=None, fix=None, files=None):
         def build_cloud(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Your cloud accounts show up as folders in Cloud, in your "
-                      "home folder, like any other folder. The buttons after the list "
+                      "home folder, like any other folder, or in a folder you choose, "
+                      "also on another drive. The buttons after the list "
                       "open the selected one in the file manager (Enter), and remove "
                       "it from this computer (Delete); the files in the account itself "
                       "stay. Change the selected account changes its address, port, "
-                      "user name, password or key file, and which of its folders it "
-                      "starts in (over SFTP, / is the whole other computer). Google "
+                      "user name, password or key file, which of its folders it "
+                      "starts in (over SFTP, / is the whole other computer), the "
+                      "folder on this computer where it shows up, and how it works: "
+                      "how long files are kept here, or only looking. Close the "
+                      "selected account closes its folder for now, for example to "
+                      "unplug the drive it is on. Google "
                       "Drive is slow at first: a folder can look empty "
                       "for up to a minute the first time you open it. Wait, then "
                       "press F5. Use my own Google key makes a Google Drive account "
@@ -24593,6 +24922,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             btns = self.buttons(page, [
                 ("Open the selected account", self.cloud_open),
                 ("Change the selected account", self.cloud_edit),
+                ("Close the selected account", self.cloud_shut),
                 ("Remove the selected account", self.cloud_delete),
                 ("Add a cloud account", self.cloud_new),
                 ("Use my own Google key", self.cloud_key)])
@@ -24621,8 +24951,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     return (", uses rclone's shared Google key: slow to show its "
                             "files at first, and may stop working one day")
                 self.fill(self.cloud_list, [
-                    (n, f"{n}, {kind}, " + ("in the Cloud folder" if shown
-                                            else "not showing as a folder yet")
+                    (n, f"{n}, {kind}, " + cloud_where(n, shown)
                         + (google(n) if kind == GOOGLE_DRIVE else ""))
                     for n, kind, shown in found]
                     or [("", "No accounts yet. Use Add a cloud account.")])
@@ -24634,7 +24963,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if not name:
                 return
-            path = os.path.join(CLOUD_DIR, name)
+            path = cloud_place(name)
             if not os.path.ismount(path):
                 self.work(f"Connecting {name}.", lambda log: cloud_show(name, log),
                           lambda r, e: (self.tell(r, e), self.refresh_cloud()))
@@ -24647,6 +24976,22 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 self.say(slow, speak=False)
                 say_aloud(slow)
             subprocess.Popen(["xdg-open", path], start_new_session=True)
+
+        def cloud_shut(self):
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
+            if name:
+                self.work(f"Closing {name}.", lambda log: cloud_close(name),
+                          lambda r, e: (self.tell(r, e), self.refresh_cloud()))
+
+        def cloud_place_fields(self, name=None):
+            """The last two questions when adding or changing an account:
+            where it shows up on this computer, and how it works."""
+            now = cloud_choice(name) if name else {"way": "needed", "folder": ""}
+            return [(CLOUD_PLACE_QUESTION, "folder",
+                     cloud_place(name) if now["folder"] else ""),
+                    (CLOUD_WAY_QUESTION, "radio",
+                     ([(way, f"{label}: {means}") for way, label, means in cloud_places().WAYS],
+                      now["way"]))]
 
         def cloud_delete(self):
             name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
@@ -24693,11 +25038,12 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             number = 2
             while default in taken:
                 default, number = f"{base}-{number}", number + 1
-            fields = [("Name for this account (a folder of this name appears in Cloud):",
-                       "text", default)]
+            fields = [("Name for this account (a folder of this name appears in Cloud, "
+                       "unless you choose another folder below):", "text", default)]
             if how != "browser":
                 fields += [(q, k, first[0] if first else "") for _, q, k, *first in how]
                 fields.append((cloud_folder_question(kind), "text", ""))
+            fields += self.cloud_place_fields()
             keys = [] if how == "browser" else [h[0] for h in how]
 
             def account_name(typed):
@@ -24738,14 +25084,14 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     problem = key_file(typed["key_file"])[1]
                     if problem:
                         return problem
-                if how != "browser":
-                    return cloud_folder_problem(values[-1])
-                return None
+                return ((cloud_folder_problem(values[-3]) if how != "browser" else None)
+                        or cloud_choose_problem(name, values[-2], values[-1], taken))
             got = self.form(f"Add {label}", fields, ok="_Add", check=check)
             if not got:
                 return
             name = account_name(got[0])
-            folder = "" if how == "browser" else got[-1].strip()
+            folder = "" if how == "browser" else got[-3].strip()
+            place, way = got[-2], got[-1]
             settings = {} if how == "browser" else {
                 key: value for key, value in zip(keys, got[1:]) if value}
             if kind == "sftp":
@@ -24762,13 +25108,14 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             if google_key:
                 start = (f"Adding {label}. " + self.GOOGLE_SIGN_IN)
             self.work(start, lambda log: cloud_add(name, kind, settings, log, google_key,
-                                                   folder),
+                                                   folder, place, way),
                       lambda r, e: (self.tell(r, e), self.refresh_cloud()))
 
         def cloud_edit(self):
             """Change the selected account: its address, port, user name,
-            password or key file (for the kinds that ask for them), and the
-            folder it starts in (for every kind). Passwords are never shown:
+            password or key file (for the kinds that ask for them), and for
+            every kind the folder it starts in, the folder on this computer
+            where it shows up, and how it works. Passwords are never shown:
             an empty box keeps the one saved."""
             name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if not name or not self.free():
@@ -24799,6 +25146,8 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 fields.append(("Forget the saved password and passphrase (for signing "
                                "in with a key file only)", "check", False))
             fields.append((cloud_folder_question(kind), "text", cloud_folder(name)))
+            fields += self.cloud_place_fields(name)
+            others = [n for n in cloud_settings() if n != name]
 
             def key_path(typed):
                 key = os.path.expanduser(typed.strip())
@@ -24830,13 +25179,14 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 if forget and not typed.get("key_file", "").strip():
                     return ("Without a password, it needs a key file to sign in. Choose "
                             "one, or leave the saved password.")
-                return cloud_folder_problem(values[-1])
+                return (cloud_folder_problem(values[-3])
+                        or cloud_choose_problem(name, values[-2], values[-1], others))
             got = self.form(f"Change {name}, {label}", fields, ok="_Save", check=check)
             if not got:
                 return
             typed = dict(zip(keys, got))
             forget = bool(saved) and got[len(keys)]
-            folder = got[-1].strip()
+            folder, place, way = got[-3].strip(), got[-2], got[-1]
             settings = {}
             for key, _, what, *_ in asked:
                 value = typed[key].strip() if what != "password" else typed[key]
@@ -24859,7 +25209,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     else "other"
             self.work(f"Changing {name}. Trying the new settings first; this can take "
                       "a little while.",
-                      lambda log: cloud_change(name, settings, folder, log),
+                      lambda log: cloud_change(name, settings, folder, log, place, way),
                       lambda r, e: (self.tell(r, e), self.refresh_cloud()))
 
         GOOGLE_SIGN_IN = ("Your web browser opens to sign in. Google says it hasn't "
@@ -26263,8 +26613,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                 if not self.ask(question):
                     self.say("Nothing was done.")
                     return False
-                got = subprocess.run(["udisksctl", "unmount", "-b", part["path"]],
-                                     capture_output=True, text=True)
+                got = unmount_part(part)
                 if got.returncode != 0:
                     self.tell(f"{part['name']} couldn't be closed, so nothing was done. "
                               "Close the files and programs that use it, and try again.", True)
@@ -26278,8 +26627,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                     return
                 was_open = bool(part["mounts"])
                 if was_open:
-                    got = subprocess.run(["udisksctl", "unmount", "-b", part["path"]],
-                                         capture_output=True, text=True)
+                    got = unmount_part(part)
                     if got.returncode != 0:
                         self.tell(f"{part['name']} couldn't be closed, so nothing was done. "
                                   "Close the files and programs that use it, and try again.",

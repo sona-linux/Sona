@@ -687,6 +687,56 @@
             };
             testScript = builtins.readFile ./checks/file-systems-test.py;
           };
+          # Cloud accounts in a folder on a USB stick that comes and goes, on a
+          # whole Sona in a virtual machine nobody sees, with the real rclone
+          # and folders of the machine for accounts
+          # (checks/cloud-place-vm-test.py). By hand:
+          #     nix build -L .#sona-cloud-place-test
+          sona-cloud-place-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-cloud-place";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testMachine ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              # The stick, removable as a real one is; the test makes its file.
+              virtualisation.qemu.options = [
+                "-device qemu-xhci,id=usb"
+                "-drive if=none,id=stick,format=raw,file=stick.img"
+                "-device usb-storage,bus=usb.0,drive=stick,removable=on,id=stickdev"
+              ];
+              environment.etc."close-as-files.py".source = ./checks/cloud-place/close-as-files.py;
+              environment.etc."sona_cloud.py".source = ./sona-tools/sona_cloud.py;
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "test-python" ''
+                  export GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0
+                  export GIO_EXTRA_MODULES=${pkgs.gvfs}/lib/gio/modules
+                  exec ${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3 "$@"
+                '')
+                # Run a command as the logged-in person: sona-test-as 'COMMAND'
+                # (sona-vm-test above says more).
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+              ];
+            };
+            testScript = builtins.readFile ./checks/cloud-place-vm-test.py;
+          };
           # The same, all of it, on Ubuntu's signed kernel, which a computer
           # with Secure Boot has: its drivers for sound, screens and USB
           # sticks are others. (sona-secure-boot-test is for how that starts.)
@@ -2708,6 +2758,12 @@
               # Changing a cloud account, and the folder it starts in
               # (checks/cloud-edit-test.py).
               python3 ${./checks/cloud-edit-test.py} ${sonaTestRoot}
+              # A cloud account in a folder of the person's choice, also on a
+              # drive that comes and goes, and each way it can work
+              # (checks/cloud-place-test.py; the drives are made up, in a
+              # private view of the files).
+              PATH=$PATH:${pkgs.bubblewrap}/bin \
+                python3 ${./checks/cloud-place-test.py} ${sonaTestRoot}
               # After an update, "log out and back in" only when the desktop
               # really changed, not when only its store path moved
               # (checks/logout-advice-test.py).
@@ -3358,7 +3414,7 @@
               chmod 755 $t/standins/standin
               for n in sudo sona systemctl sona-session sona-sound sona-tray sona-desktop sona-wifi \
                   fprintd-enroll fprintd-verify fprintd-delete pkexec spd-say linda \
-                  sona-reader loginctl terminator tailscale xdg-open lsblk udisksctl \
+                  sona-reader loginctl terminator tailscale xdg-open lsblk udisksctl rclone \
                   mkfs.ext4 mkfs.btrfs mkfs.exfat mkfs.ntfs; do
                 ln -s standin $t/standins/$n
               done

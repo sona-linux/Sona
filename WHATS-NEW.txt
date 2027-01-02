@@ -38,6 +38,17 @@ January 2, 2027
 January 1, 2027
 ---------------
 
+- Cloud Storage: you choose where a cloud account shows up, and how it works.
+  It can be any empty folder, also on an external drive. If that drive is not
+  plugged in, the account waits, and shows up by itself when you plug the
+  drive in. Safely remove closes it first. "How it works" is one of: Open
+  files when needed (as until now), Keep what I used on this computer, Save
+  space, or Look, don't change, where nothing in the account can be changed
+  from this computer. Both are in Sona Manager, Cloud Storage, when you add
+  an account, and in Change the selected account. New there too: Close the
+  selected account. In a terminal: sona cloud. Nothing changes for accounts
+  you have already: they stay in the Cloud folder and work as before, until
+  you change them.
 - Package files from the internet install with Enter. Download a program for
   any common Linux, press Enter on the file in Sona Files or on the Desktop,
   and Sona Manager opens, says what it is, and installs it, with no terminal.

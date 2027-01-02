@@ -34,6 +34,27 @@ elif name == "sona-desktop" and args in (["start-button", "on"], ["start-button"
     print("The Start button is shown." if args[1] == "on" else "The Start button is gone.")
 elif name == "sona-wifi" and args[:1] == ["check"]:
     print("No Wi-Fi drops from 6 GHz in the last hour.")
+elif name == "rclone":
+    # Keeps made-up cloud accounts in a file the way rclone does.
+    import configparser
+    path = os.path.expanduser("~/.config/rclone/rclone.conf")
+    conf = configparser.RawConfigParser(delimiters=("=",))
+    conf.optionxform = str
+    conf.read(path)
+    if args[:1] == ["listremotes"]:
+        for n in conf.sections():
+            print(f"{n}: {conf[n]['type']}")
+    elif args[:2] == ["config", "dump"]:
+        print(json.dumps({n: dict(conf[n]) for n in conf.sections()}))
+    elif args[:2] == ["config", "file"]:
+        print("Configuration file is stored at:\n" + path)
+    elif args[:2] == ["config", "create"]:
+        conf[args[2]] = {"type": args[3], **dict(a.split("=", 1) for a in args[4:])}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            conf.write(f)
+    elif args == ["obscure", "-"]:
+        print("scrambled")
 elif name == "systemctl" and "is-active" in args:
     print("inactive")
     sys.exit(3)

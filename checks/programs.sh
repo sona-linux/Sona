@@ -63,7 +63,7 @@ done < <(find . -type f \
   -not -path './checks/teamtalk-test.py' -not -path './checks/kde-test.py' -not -path './checks/file-systems-test.py' -not -path './checks/desktop-switch-test.py' -not -path './checks/lindeck-test.py' -not -path './checks/get-software-test.py' -not -path './checks/update-track-vm-test.py' -not -path './checks/app-updates-vm-test.py' -not -path './checks/console-menu-test.py' \
   -not -path './checks/virtual-machines-test.py' -not -path './checks/drives-vm-test.py' \
   -not -path './checks/inside-drives-vm-test.py' -not -path './checks/sona-fan-test.py' \
-  -not -path './checks/claude-desktop-test.py' -not -path './checks/readable-programs-test.py' \
+  -not -path './checks/claude-desktop-test.py' -not -path './checks/cloud-place-vm-test.py' -not -path './checks/readable-programs-test.py' \
   -not -path './teamtalk-bot/*' -not -path './daily-updater/*' -print0 | sort -z)
 # (checks/vm-test.py, checks/touch-test.py, checks/login-test.py, checks/braille-test.py, checks/kids-test.py,
 # checks/desktop-keys-test.py, checks/files-servers-test.py, checks/package-files-vm-test.py, checks/studio-keys-test.py, checks/mud-keys-test.py,
@@ -72,8 +72,8 @@ done < <(find . -type f \
 # checks/teamtalk-test.py, checks/kde-test.py, checks/file-systems-test.py, checks/desktop-switch-test.py, checks/lindeck-test.py, checks/virtual-machines-test.py,
 # checks/update-track-vm-test.py and
 # checks/app-updates-vm-test.py, checks/console-menu-test.py, checks/drives-vm-test.py,
-# checks/inside-drives-vm-test.py, checks/sona-fan-test.py, checks/claude-desktop-test.py and
-# checks/readable-programs-test.py are left out: each is the
+# checks/inside-drives-vm-test.py, checks/sona-fan-test.py, checks/cloud-place-vm-test.py,
+# checks/claude-desktop-test.py and checks/readable-programs-test.py are left out: each is the
 # script of a test in a virtual machine, and the names it uses without making them, "machine" and
 # "subtest", are handed to it by the test. The test's own tools read it
 # before they run it.

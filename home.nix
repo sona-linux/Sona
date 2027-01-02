@@ -231,6 +231,34 @@ in
     # default.target.wants (cloud_link in sona-tools/sona).
   };
 
+  # An account whose person chose another folder for it, or another way of
+  # working, has this service instead. sona-tools/sona_cloud.py waits for the
+  # folder's drive, opens the account there with rclone, and lets go of it
+  # when the drive is about to be removed. The service above is left exactly
+  # as it was: a change in it would close and open again every account that is
+  # open while a computer updates. For the same reason an update leaves this
+  # one running as it is (keep-old); what is new in it counts from the next
+  # time it starts.
+  systemd.user.services."sona-cloud-place@" = lib.mkIf (osConfig.sona.programs.cloud-storage.enable or true) {
+    Unit = {
+      Description = "Cloud storage %i, in the folder chosen for it";
+      After = [ "network-online.target" ];
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      Type = "notify";
+      Environment = "PATH=/run/wrappers/bin:${lib.makeBinPath [ pkgs.rclone pkgs.systemd ]}";
+      EnvironmentFile = "-%h/.config/sona/cloud/%i.env";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./sona-tools/sona_cloud.py} run %i";
+      ExecStopPost = "-${pkgs.python3}/bin/python3 ${./sona-tools/sona_cloud.py} tidy %i";
+      # It closes the folder first, and then rclone ends by itself.
+      KillMode = "mixed";
+      TimeoutStopSec = 40;
+      Restart = "on-failure";
+      RestartSec = 15;
+    };
+  };
+
   # ===== Scheduled cleaning of the trash and the cache =====
 
   # Once a day this runs "sona clean-home-scheduled", which does nothing
