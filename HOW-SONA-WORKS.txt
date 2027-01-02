@@ -120,6 +120,9 @@ Other things Sona Manager does by calling NixOS's own tools:
   - Package files made for other Linuxes (.deb, .rpm and others): has Nix
     make a package of the files in them (nix build, with nixpkgs'
     buildFHSEnv), then nix profile add, for that person only.
+  - Programs of Debian, Ubuntu and some makers: apt, in a folder of the
+    person's own, reads the signed lists and downloads the packages. It
+    installs nothing: that is done as for a package file, above.
   - Failed services: systemctl list-units --failed.
   - Cleaning: NixOS's own garbage collection of old versions.
 

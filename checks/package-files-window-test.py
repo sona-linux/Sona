@@ -18,7 +18,10 @@ it is in the list and in Installed Programs; one that lacks a library is asked
 about first, and No leaves nothing; a file that can't be installed says why;
 an AppImage can be run without installing it; Delete asks and removes;
 every button has its name; and a .nix file with settings in it goes to the
-text editor without a window.
+text editor without a window. In Debian and Ubuntu Programs (the lists and the
+download are stand-ins): a search goes to the first program found, Enter
+installs it, the list then says so, Delete removes it, and the sources can be
+chosen.
 """
 
 import importlib.machinery
@@ -76,6 +79,12 @@ if sys.argv[1] == "--window":
         log("Progress: 50 percent done.")
         return [out]
     F._nix, F._build, F._nixpkgs = nix, build, lambda: "/nixpkgs"
+    # The page with the package sources: one program, which is a file here.
+    F.sources.listed = lambda ident, fresh=False: {
+        "space-game": ["1.0", "A made-up game", 1000, 1],
+        "space-game-data": ["1.0", "A made-up game (sounds)", 1000, 0]} if ident == "debian" else {}
+    F.sources._download = lambda s, names, folder, log: [
+        F.shutil.copy(os.path.join(WORK, "files", n + ".deb"), os.path.join(folder, n + "_1.0_all.deb")) for n in names]
     real = subprocess.Popen
 
     def popen(cmd, *args, **more):
@@ -107,7 +116,7 @@ if sys.argv[1] == "--window":
                     dialog_focus(win, win.get_focus())
         return True
     GLib.timeout_add(150, scan)
-    sys.exit(m.cli(["gui", "--package", *FILES]))
+    sys.exit(m.cli(["gui", "--tab", "sources"] if FILES == ["sources"] else ["gui", "--package", *FILES]))
 
 ROOT, XVFB, XDOTOOL, WORK = (os.path.abspath(p) for p in sys.argv[1:5])
 HOME, RUN = os.path.join(WORK, "home"), os.path.join(WORK, "run")
@@ -303,6 +312,75 @@ try:
     window = open_window(settings)
     check("a .nix file with settings goes to the text editor, without a window",
           window.wait(60) == 0 and f"editor: {settings}" in lines()[n:] and not after(n, "focus:", 0), lines()[n:])
+    # Debian and Ubuntu Programs.
+    subprocess.run(["rm", "-rf", os.path.join(WORK, "store")], check=True)
+    n = len(lines())
+    window = open_window("sources")
+    check("the page opens on its name", bool(after(n, "| Debian and Ubuntu Programs | page:", 60)), lines()[n:])
+    time.sleep(1)
+    n = len(lines())
+    key("Tab")
+    check("Tab goes to its search box", bool(after(n, "| Search Debian and Ubuntu programs | page: sources")), lines()[n:])
+    n = len(lines())
+    key("s", "p", "a", "c", "e", "Return")
+    check("a search says how many there are, and goes to the first",
+          bool(after(n, "said: 1 program.")) and bool(after(n, "| space-game: A made-up game. Version 1.0, from Debian |")),
+          lines()[n:])
+    n = len(lines())
+    key("Return")
+    got = after(n, "dialog: Install space-game 1.0 for your account? A made-up game. It comes from Debian") or ""
+    check("Enter says what it is, and asks", "nobody at Sona has checked it" in got, lines()[n:])
+    key("Return")
+    check("Enter installs it, and it can be opened",
+          bool(after(n, "dialog: Installed space-game for your account.")) and len(profile()) == 1, lines()[n:])
+    # The list changes while that question is there. That the keyboard is on
+    # it afterwards, the first Tab below says.
+    key("alt+n")
+    check("then the list says that it is installed", bool(after(n, "| space-game, installed: A made-up game.")),
+          lines()[n:])
+    seen = []
+    for _ in range(6):
+        key("Tab")
+        seen.append(last_focus().split("|")[1].strip())
+    check("every button has its name", seen == [
+        "Install the selected program", "Open the selected program", "Remove the selected program",
+        "Update programs from here", "Choose package sources...", "Read the lists again"], seen)
+    key("shift+Tab")
+    n = len(lines())
+    key("Return")
+    check("the sources can be chosen", bool(after(n, "| Debian: Debian's newest stable version")), lines()[n:])
+    key("space")
+    key("Return")
+    check("and are saved", bool(after(n, "said: Saved.")), lines()[n:])
+    with open(os.path.join(HOME, ".config", "sona", "package-sources.json")) as f:
+        saved = json.load(f)
+    check("as they were chosen", saved["debian"] is False and saved["chrome"] is True and saved["ubuntu"] is False, saved)
+    n = len(lines())
+    check("back to the list", tab_to("space-game, installed") or tab_to("Nothing was found."), last_focus())
+    check("nothing is found in a source that is off", tab_to("Nothing was found."), last_focus())
+    window.terminate()
+    window.wait(10)
+    n = len(lines())
+    with open(os.path.join(HOME, ".config", "sona", "package-sources.json"), "w") as f:
+        f.write("{}")
+    window = open_window("sources")
+    after(n, "| Debian and Ubuntu Programs | page:", 60)
+    time.sleep(1)
+    key("Tab")
+    key("s", "p", "a", "c", "e", "Return")
+    check("opened again, it still says what is installed", bool(after(n, "| space-game, installed: ")), lines()[n:])
+    n = len(lines())
+    key("Delete")
+    check("Delete asks", bool(after(n, "dialog: Remove space-game from your account?")), lines()[n:])
+    n = len(lines())
+    key("alt+y")
+    check("and removes it", bool(after(n, "dialog: Removed space-game.")) and profile() == {}, lines()[n:])
+    key("Return")
+    check("then the list says so too", bool(after(n, "| space-game: A made-up game.")), lines()[n:])
+    n = len(lines())
+    key("ctrl+f")
+    check("Control+F goes to this page's search box", bool(after(n, "| Search Debian and Ubuntu programs | page: sources")),
+          lines()[n:])
     check("nothing went wrong on the way", not any("Traceback" in line for line in lines()),
           [line for line in lines() if "Error" in line][:5])
 finally:

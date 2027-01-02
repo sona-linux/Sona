@@ -194,8 +194,89 @@ try_closure() {
   remove sona-hello
 }
 
+# source_get SOURCE NAME: installs it from there, and it has to be in the list.
+source_get() {
+  say "From the package source $1: $2"
+  "$sona" package search "$2" | tee found
+  grep -q "^$1/$2: " found
+  "$sona" package get --yes "$1/$2"
+  "$sona" package list | tee list
+  grep -q "^$2: " list
+}
+
+# Debian's own list, read by apt: a game that comes with its data, a library
+# that nixpkgs doesn't have in that version and fonts, and a plain program.
+try_debian() {
+  source_get debian supertux
+  run supertux2 --version | tee said
+  has said "supertux2"
+  code=0
+  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 20 "$HOME/.nix-profile/bin/supertux2" --renderer sdl || code=$?
+  test $code = 124
+  "$sona" package update | tee said
+  has said "is the newest"
+  remove supertux
+  source_get debian cowsay
+  run cowsay "hello from Debian" | tee said
+  has said "hello from Debian"
+  remove cowsay
+}
+
+try_ubuntu() {
+  "$sona" package sources on ubuntu
+  source_get ubuntu figlet
+  run figlet Sona | tee said
+  has said "____"
+  remove figlet
+  source_get ubuntu gnome-mines
+  run gnome-mines --version 2>&1 | tee said
+  has said "gnome-mines"
+  remove gnome-mines
+  "$sona" package sources off ubuntu
+  test ! -e ~/.cache/sona/package-sources/ubuntu
+}
+
+# page COMMAND: the browser shows a page that it was given.
+page() {
+  timeout 90 "$HOME/.nix-profile/bin/$1" --headless --disable-gpu --user-data-dir="$work/profile-$1" \
+    --dump-dom 'data:text/html,<p id=a>x</p><script>a.textContent="it "+"works"</script>' | tee said
+  has said "it works"
+}
+
+# The programs that their makers give out themselves.
+try_chrome() { source_get chrome google-chrome-stable; page google-chrome-stable; remove google-chrome-stable; }
+try_edge() { source_get edge microsoft-edge-stable; page microsoft-edge-stable; remove microsoft-edge-stable; }
+try_firefox() {
+  source_get firefox firefox
+  run firefox --version | tee said
+  has said "Mozilla Firefox"
+  run firefox --headless --screenshot "$work/firefox.png" 'data:text/html,works'
+  test -s firefox.png
+  remove firefox
+}
+try_code() { source_get code code; run code --version | tee said; has said "x64"; remove code; }
+try_sublime() { source_get sublime sublime-text; run subl --version | tee said; has said "Sublime Text"; remove sublime-text; }
+# A program with a window goes on until it is stopped.
+window() {
+  code=0
+  timeout 40 "$HOME/.nix-profile/bin/$1" > said 2>&1 || code=$?
+  tail -20 said
+  test $code = 124
+}
+try_signal() { source_get signal signal-desktop; window signal-desktop; remove signal-desktop; }
+# Brave gets parts of itself when it starts, and prints no page before that.
+try_brave() {
+  source_get brave brave-browser
+  run brave-browser --version | tee said
+  has said "Brave Browser"
+  window brave-browser
+  remove brave-browser
+}
+try_element() { source_get element element-desktop; window element-desktop; remove element-desktop; }
+
 if [ $# = 0 ]; then
-  set -- deb game voice rpm arch appimage snap archive nix closure
+  set -- deb game voice rpm arch appimage snap archive nix closure \
+    debian ubuntu chrome edge brave firefox code sublime signal element
 fi
 for kind; do "try_$kind"; done
 say "All of it worked."

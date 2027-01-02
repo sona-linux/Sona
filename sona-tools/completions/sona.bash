@@ -54,7 +54,7 @@ _sona_complete() {
       ;;
     package)
       if [ "$COMP_CWORD" -eq 2 ]; then
-        mapfile -t COMPREPLY < <(compgen -W "install look list remove" -- "$cur")
+        mapfile -t COMPREPLY < <(compgen -W "install look list remove search get update sources" -- "$cur")
       elif [ "${COMP_WORDS[2]}" != remove ]; then
         mapfile -t COMPREPLY < <(compgen -f -- "$cur")
       fi
