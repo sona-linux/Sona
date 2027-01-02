@@ -4,8 +4,8 @@ Manager (sona-tools/sona_package_files.py), with packages made up here.
 
     python3 checks/package-files-test.py ROOT [PART...]
 
-ROOT is the repository. It needs bsdtar, zstd, xz and the squashfs tools, and
-neither Nix, the internet nor a screen: nix profile is a stand-in, and what
+ROOT is the repository. It needs bsdtar, zstd, xz, the squashfs tools, apt, dpkg
+and gpg, and neither Nix, the internet nor a screen: nix profile is a stand-in, and what
 Nix's builds do with a package (merge, finish) is called here directly.
 checks/package-files-build-test.nix has Nix build two, and
 checks/package-files-real-test.sh installs real ones from the internet.
@@ -16,10 +16,20 @@ programs a package needs; what its commands, menu entries and speech
 engines become; that a new version takes the place of the old one, and a failed
 one doesn't; that a program from an archive can save beside itself, and
 keeps that through an update; and that removing leaves nothing else.
+The part "sources" (sona_package_sources.py) has apt read two package sources
+that are made up here, with keys of their own: what a search finds, that a
+program comes with what it needs, that a list with a wrong key and a changed
+package are refused, and newer versions. The part "aur" (sona_package_aur.py)
+has an AUR of its own: that its programs are found, those that most people
+like first, that a recipe can be read, and that what a program needs from
+there comes with it. Recipes are built for real in package-files-real-test.sh.
 """
 
 import concurrent.futures
+import functools
 import gzip
+import hashlib
+import http.server
 import importlib.util
 import io
 import json
@@ -685,7 +695,7 @@ def part_copies():
     package = m.Package("/d/pad.rpm", "rpm", "pad", "1")
     words = m.problem(m.Made(package, [], {"missing": qt[:2], "unfit": qt[:2]}))
     check(words.startswith("pad only works with Qt 6 as the Linux has it that the program was made for,")
-          and "Get Software" in words, "and that is said", words)
+          and "Debian and Ubuntu Programs" in words, "and that is said", words)
     m.shared_data.cache_clear()
     nixos(looks=[app])
     check(m._missing(tree, root) == ([], []), "one that looks at it does", m._missing(tree, root))
@@ -1123,6 +1133,424 @@ def part_busy():
     both = [subprocess.Popen([sys.executable, "-c", code], cwd=os.path.abspath(sys.argv[1])) for _ in range(3)]
     check([p.wait() for p in both] == [0, 0, 0] and len(os.listdir(os.path.join(folder, "files"))) == 300,
           "a program that is started twice at once has its files")
+
+
+PUBLISHED = []
+
+
+def publish(folder, key, packages):
+    """A package source as apt reads it: {name: (version, section, about, needs, files)}."""
+    shutil.rmtree(folder, ignore_errors=True)
+    rows = []
+    for name, (version, section, about, needs, files) in packages.items():
+        control = (f"Package: {name}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Nobody <nobody@example.org>\n"
+                   f"Section: {section}\n" + (f"Depends: {needs}\n" if needs else "") + f"Description: {about}\n")
+        with open(deb("made.deb", control, files), "rb") as f:
+            data = f.read()
+        os.makedirs(os.path.join(folder, "pool"), exist_ok=True)
+        place = f"pool/{name}_{version.split(':')[-1]}_amd64.deb"
+        with open(os.path.join(folder, place), "wb") as f:
+            f.write(data)
+        rows.append(f"{control}Filename: {place}\nSize: {len(data)}\nSHA256: {hashlib.sha256(data).hexdigest()}\n")
+    lists = os.path.join(folder, "dists", "stable", "main", "binary-amd64")
+    os.makedirs(lists)
+    text = "\n".join(rows).encode()
+    with open(os.path.join(lists, "Packages"), "wb") as f:
+        f.write(text)
+    release = os.path.join(folder, "dists", "stable", "Release")
+    with open(release, "w", newline="\n") as f:
+        f.write("Origin: Made up\nSuite: stable\nCodename: stable\nDate: Fri, 01 Jan 2027 00:00:00 UTC\n"
+                f"Architectures: amd64\nComponents: main\nSHA256:\n {hashlib.sha256(text).hexdigest()} {len(text)} "
+                "main/binary-amd64/Packages\n")
+    signed = os.path.join(folder, "dists", "stable", "InRelease")
+    subprocess.run(["gpg", "--homedir", key, "--batch", "--yes", "--clearsign", "-o", signed, release],
+                   check=True, stderr=subprocess.DEVNULL)
+    # apt asks for what is newer than what it has, in whole seconds.
+    PUBLISHED.append(signed)
+    now = os.stat(signed).st_mtime - 3600 + 60 * len(PUBLISHED)
+    os.utime(signed, (now, now))
+
+
+def part_sources():
+    """Programs from package sources, with apt itself."""
+    spec = importlib.util.spec_from_file_location(
+        "sona_package_sources", os.path.join(ROOT, "sona-tools", "sona_package_sources.py"))
+    s = m.sources = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s)
+    s.files = m
+    known = s.sources()
+    check(known and len({k["id"] for k in known}) == len(known) and all(
+        k.get("kind") == "aur" or os.path.isfile(s._key(k)) or k["id"] == "debian" for k in known) and all(
+        k.get("with", "debian") == "debian" and k["address"].startswith("https://") for k in known),
+        "every source that Sona knows has its key, and is read over https", known)
+
+    web = os.path.join(TMP, "web")
+    os.makedirs(web)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=web))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}/"
+
+    s.PARTS = os.path.join(TMP, "sources")
+    os.makedirs(os.path.join(s.PARTS, "keys"))
+    keys = {}
+    for name in ("town", "maker", "wrong"):
+        # A short path: gpg's agent has a socket in it.
+        keys[name] = tempfile.mkdtemp(prefix="k")
+        subprocess.run(["gpg", "--homedir", keys[name], "--batch", "--passphrase", "", "--quick-generate-key",
+                        name, "ed25519", "sign", "never"], check=True, stderr=subprocess.DEVNULL)
+        with open(os.path.join(s.PARTS, "keys", name + ".asc"), "wb") as f:
+            subprocess.run(["gpg", "--homedir", keys[name], "--armor", "--export"], check=True, stdout=f)
+    m._save(os.path.join(s.PARTS, "sources.json"), [
+        {"id": "town", "name": "Town", "on": True, "about": "Everything.", "address": address + "town",
+         "suites": ["stable"], "parts": ["main"], "key": "town.asc"},
+        {"id": "maker", "name": "The Maker", "on": False, "with": "town", "about": "Its chat.",
+         "address": address + "maker", "suites": ["stable"], "parts": ["main"], "key": "maker.asc"}])
+
+    def town(version, about="A game in space"):
+        return {
+            "space-game": (version, "games", about, "space-game-data, libnobody-has1 (>= 1), libc6, tool-of-town",
+                           {"usr/games/space-game": (elf(["libnobody-has.so.1", "libc.so.6"]), 0o755)}),
+            "space-game-data": (version, "games", "A game in space (sounds)", "", {"usr/share/space-game/a": b"a"}),
+            "libnobody-has1": ("1.0", "libs", "A library about space", "", {"usr/lib/libnobody-has.so.1": elf(
+                ["libc.so.6"], soname="libnobody-has.so.1", interpreter="")}),
+            "libnobody-has-dev": ("1.0", "libdevel", "A library about space (for programmers)", "", {}),
+            "tool-of-town": ("1.0", "utils", "A tool", "", {"usr/bin/tool-of-town": (b"#!/bin/sh\n", 0o755)}),
+            "perl-thing": ("1.0", "text", "Written in Perl", "perl, perlapi-5.40.1",
+                           {"usr/bin/perl-thing": (b"#!/usr/bin/perl\n", 0o755)}),
+            "perl": ("5.40.1", "perl", "Perl", "perl-base, libperl5.40", {}),
+            "perl-base": ("5.40.1", "perl", "Perl", "libc6\nProvides: perlapi-5.40.1",
+                          {"usr/bin/perl": (b"#!/bin/sh\n", 0o755)}),
+            "libperl5.40": ("5.40.1", "libs", "Perl's library", "", {}),
+            "choosy": ("1.0", "games", "Asks for one or the other", "choosy-old-data | choosy-new-data, the-engine",
+                       {"usr/bin/choosy": (b"#!/bin/sh\n", 0o755)}),
+            "choosy-new-data": ("1.0", "games", "Data", "", {"usr/share/choosy/a": b"a"}),
+            "engine-of-town": ("1.0", "games", "An engine", "libc6\nProvides: the-engine (= 1), other", {}),
+            "editor": ("1.0", "editors", "Written in Java", "default-jre", {"usr/bin/editor": (b"#!/bin/sh\n", 0o755)}),
+            "libatk-wrapper-java-jni": ("1.0", "java", "For screen readers", "libatk-wrapper-java",
+                                        {"usr/lib/x/jni/libatk-wrapper.so": elf(["libc.so.6"], "libatk-wrapper.so", "")}),
+            "libatk-wrapper-java": ("1.0", "java", "For screen readers", "", {"usr/share/java/java-atk-wrapper.jar": b"j"}),
+            "signal": ("1.0", "", "\n A messenger whose first line is empty", "", {}),
+            "aaa-stars": ("1.0", "science", "Shows the space above you", "", {"usr/bin/aaa-stars": (b"#!/bin/sh\n", 0o755)}),
+        }
+    publish(os.path.join(web, "town"), keys["town"], town("1.0"))
+    publish(os.path.join(web, "maker"), keys["maker"], {
+        "chat": ("1:3.0", "default", "Talk", "libnobody-has1", {
+            "usr/bin/chat": (elf(["libnobody-has.so.1"]), 0o755)})})
+
+    check(s.chosen() == ["town"], "the sources that are on at first", s.chosen())
+    rows, bad = s.search("space")
+    check([r["id"] for r in rows] == ["town/space-game", "town/aaa-stars"] and bad == [],
+          "a search finds programs, by name first, and not their parts", (rows, bad))
+    check(s.line(rows[0]) == "space-game: A game in space. Version 1.0, from Town"
+          and s.line(rows[0], {"space-game": {}}).startswith("space-game, installed: "), "how the list says one", s.line(rows[0]))
+    rows, notes = s.search("a", most=2)
+    check(len(rows) == 2 and "Those are the first of " in notes[0], "when there are more, that is said", notes)
+    rows = s.search("space")[0]
+    check([r["name"] for r in s.search("libnobody has1")[0]] == ["libnobody-has1"], "a part by its whole name")
+    check(s.search("chat") == ([], []), "a source that is off isn't searched")
+    check("Install space-game 1.0 for your account? A game in space. It comes from Town" in s.about(rows[0]),
+          "what is asked", s.about(rows[0]))
+    check("Town made it for its own Linux" in s.about(rows[0]) and "in place of the one, which you have now" in
+          s.about(rows[0], {"version": ""}), "in place of one whose version nobody knows", s.about(rows[0], {"version": ""}))
+    words = [s._words({"name": "Town"}, text) for text in (
+        "E: Failed to fetch http://town/network-manager-applet_1.deb  Hash Sum mismatch",
+        "E: Failed to fetch http://town/kdeconnect_1.deb  404  Not Found",
+        "E: Failed to fetch http://town/x  Temporary failure resolving 'town'",
+        "E: Failed to fetch http://town/x  Could not connect to town:80 (1.2.3.4). - connect (111: Connection refused)")]
+    check([w.startswith("Town can't be reached") for w in words] == [False, False, True, True],
+          "only what is a fault of the connection is called one", words)
+
+    asked = []
+    made_by, answers = m.make, [["tool-of-town", "nobody-has-it"], []]
+
+    def make(package, log=None):
+        asked.append((package.name, sorted(p.name for p in package.beside)))
+        folder = tempfile.mkdtemp(dir=m._work())
+        return m.Made(package, [f"/nix/store/{len(asked)}-{package.ident}"],
+                      {"unknown": answers.pop(0) if answers else [], "commands": [package.name]}, folder)
+    m.make = make
+    try:
+        made = s.get("town/space-game")
+        check(asked == [("space-game", ["libnobody-has1", "space-game-data"]),
+                        ("space-game", ["libnobody-has1", "space-game-data", "tool-of-town"])],
+              "a program comes with its parts, and with what nixpkgs doesn't have", asked)
+        m.add(made)
+        check(m.remembered()["space-game"]["origin"] == "town/space-game" and os.listdir(m._work()) == [],
+              "it is known where it is from, and nothing is left over", os.listdir(m._work()))
+        check("From the package source: Town" in m.details("space-game", m.remembered()["space-game"]),
+              "its details say that too")
+        s.choose(["town", "maker"])
+        asked.clear()
+        answers.append(["the-engine"])
+        s.get("town/choosy").forget()
+        check(asked == [("choosy", ["choosy-new-data"]), ("choosy", ["choosy-new-data", "engine-of-town"])],
+              "one or the other is enough, and another name for it too", asked)
+        check(s.row_of("town/signal")["about"] == "A messenger whose first line is empty", "what it is, on a later line")
+        asked.clear()
+        s.get("town/perl-thing").forget()
+        check(asked == [("perl-thing", ["libperl5.40", "perl", "perl-base"])],
+              "a program with compiled parts for Perl brings that Perl", asked)
+        asked.clear()
+        answers.append(["libatk-wrapper-java"])
+        s.get("town/editor").forget()
+        check(asked == [("editor", ["libatk-wrapper-java-jni"]),
+                        ("editor", ["libatk-wrapper-java", "libatk-wrapper-java-jni"])],
+              "a Java program brings what lets a screen reader read it", asked)
+        asked.clear()
+        m.add(s.get("maker/chat"))
+        check(asked == [("chat", ["libnobody-has1"])], "a maker's own source takes the rest from the other one", asked)
+        check(s.update() == "Everything you have from package sources is the newest.", "nothing is newer", s.update())
+        # Only a library that came with it is newer: a fix for it, say.
+        new = town("1.0")
+        new["libnobody-has1"] = ("1.0-security2", *new["libnobody-has1"][1:])
+        publish(os.path.join(web, "town"), keys["town"], new)
+        asked.clear()
+        said = s.update()
+        check(said == "Updated chat 3.0 and space-game 1.0." and m.remembered()["chat"]["parts"] == {
+            "libnobody-has1": "1.0-security2"}, "a newer part that came with a program is taken too", (said, asked))
+        publish(os.path.join(web, "town"), keys["town"], town("1.10"))
+        asked.clear()
+        said = s.update()
+        check(said == "Updated space-game 1.10." and m.remembered()["space-game"]["version"] == "1.10"
+              and [a[0] for a in asked] == ["space-game"], "a newer one is installed, and only that", (said, asked))
+
+        # A file that the person has: what NixOS doesn't have is fetched too.
+        place = os.path.join(TMP, "mine.deb")
+        shutil.copy(os.path.join(web, "town", "pool", "space-game_1.10_amd64.deb"), place)
+        mine = m.look(place)
+        asked.clear()
+        answers[:] = [["tool-of-town"], []]
+        made = s.make(mine)
+        check(asked == [("space-game", []), ("space-game", ["libnobody-has1", "space-game-data", "tool-of-town"])],
+              "what a file of the person's needs comes from a source too", asked)
+        made.forget()
+        check(os.path.exists(place) and os.listdir(m._work()) == [], "and only the file is left", os.listdir(m._work()))
+
+        # A newer one took the place of the one in the list.
+        publish(os.path.join(web, "town"), keys["town"], town("1.11"))
+        made = s.get("town/space-game")
+        check(made.package.version == "1.11", "when the one in the list is gone, the newer one is taken",
+              made.package.version)
+        made.forget()
+        # Somebody changed a package on the way: as long as before.
+        place = os.path.join(web, "town", "pool", "aaa-stars_1.0_amd64.deb")
+        with open(place, "rb") as f:
+            data = f.read()
+        with open(place, "wb") as f:
+            f.write(data.replace(b"2.0", b"2.1"))
+        try:
+            s.get("town/aaa-stars")
+            check(False, "a changed package is refused")
+        except m.PackageError as e:
+            check("Town can't be used now" in str(e) and os.listdir(m._work()) == [], "a changed package is refused", e)
+    finally:
+        m.make = made_by
+
+    publish(os.path.join(web, "town"), keys["town"], {k: v for k, v in town("1.11").items() if k != "space-game"})
+    said = s.update()
+    check("Town doesn't have space-game any more, so it stays as it is." in said and "Everything else" in said,
+          "one that the source doesn't have any more", said)
+    m._remember("odd", {"title": "odd", "version": "1", "kind": "deb", "origin": "gone/odd", "paths": ["/nix/store/odd"]})
+    PROFILE["odd"] = ["/nix/store/odd"]
+    check("Sona doesn't have the package source of odd any more" in s.update()
+          and "gone" in m.details("odd", m.remembered()["odd"]), "nor a source that Sona doesn't have any more")
+    publish(os.path.join(web, "town"), keys["town"], town("1.11"))
+    s.read_again()
+    publish(os.path.join(web, "town"), keys["wrong"], town("6.6", "Not theirs"))
+    said = s.read_again()
+    check("The list of Town isn't signed with the key that Sona knows" in said and "1 program in 1 package source." in said,
+          "a list with a wrong key is refused, and the others are read", said)
+    check(s.search("space")[0][0]["version"] == "1.11", "what was read before stays")
+    s._lists.clear()
+    os.utime(s.work_folder("town", "list.json"), (1, 1))
+    rows, notes = s.search("space")
+    check(rows[0]["version"] == "1.11" and "isn't signed with the key" in notes[0] and "from before" in notes[0],
+          "also an old one, when Sona Manager is opened again, and it says so", notes)
+    check(s.search("space")[1] == [], "but not each time")
+    real, s._apt = s._apt, lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+    said = s.read_again()
+    check("Town can't be used now: No space left on device" in said and "The Maker can't be used" in said,
+          "any other error is told for each", said)
+    s._apt = real
+    server.shutdown()
+    server.server_close()
+    check("The Maker can't be reached. Is the internet connected?" in s.read_again(), "without the internet, it says so")
+    s.choose(["maker"])
+    s.clear()
+    check(s.chosen() == ["maker"] and os.path.isdir(s.work_folder("town")), "a source that another one needs keeps its list")
+    s.choose([])
+    s.clear()
+    check(s.search("space") == ([], [s.OFF]), "with every source off, a search says so", s.search("space"))
+    check(s.chosen() == [] and not os.path.exists(s.work_folder("town")) and not os.path.exists(s.work_folder("maker")),
+          "one that is off leaves nothing")
+    s.choose(["town"])
+    check("can't be reached" in s.search("space")[1][0], "when it is on again, its list is read again")
+    for folder in keys.values():
+        subprocess.run(["gpgconf", "--homedir", folder, "--kill", "all"], check=False)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+RECIPE = """pkgbase = star-game
+\tpkgdesc = A game with stars
+\tpkgver = 2.1
+\tpkgrel = 3
+\tepoch = 1
+\tarch = x86_64
+\tmakedepends = cmake>=3
+\tmakedepends_x86_64 = nasm
+\tdepends = sdl2-compat
+\tdepends = star-library: for the stars
+\tdepends = python-yaml
+\tdepends = libfoo.so=1-64
+
+pkgname = star-game
+\tdepends = star-game-data
+
+pkgname = star-game-data
+\tpkgdesc = Its stars
+"""
+
+
+def part_aur():
+    """Recipes of Arch Linux, from an AUR that is made up here."""
+    for name, file in (("sources", "sona_package_sources"), ("recipes", "sona_package_aur")):
+        spec = importlib.util.spec_from_file_location(file, os.path.join(ROOT, "sona-tools", file + ".py"))
+        part = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(part)
+        part.files = m
+        setattr(m, name, part)
+    s, a = m.sources, m.recipes
+    s.recipes = a
+
+    info = a.said(RECIPE)
+    check(a.version(info) == "1:2.1-3" and list(info["packages"]) == ["star-game", "star-game-data"],
+          "what a recipe says", info)
+    check(a._names(info) == ["sdl2-compat", "star-library", "python-yaml", "libfoo.so", "cmake", "nasm", "star-game-data"],
+          "what it asks for, without versions and remarks", a._names(info))
+    names = a.nixpkgs_names(["sdl2-compat", "python-yaml", "python-foo_bar", "perl-archive-zip", "electron41", "git",
+                             "libasound.so", "lib32-glibc"])
+    check(names["sdl2-compat"][0] == "SDL2" and names["python-yaml"][0] == "python3Packages.pyyaml"
+          and "python3Packages.foo-bar" in names["python-foo_bar"] and "perlPackages.ArchiveZip" in names["perl-archive-zip"]
+          and "electron_41" in names["electron41"] and names["git"] == ["git"] and names["libasound.so"][0] == "alsa-lib"
+          and "lib32-glibc" not in names, "what that is called in nixpkgs", names)
+
+    package = m.look(write("one/PKGBUILD", b"# Maintainer: Ada\npkgname=tiny\npkgver=1.2\npkgrel=1\npkgdesc='A tiny tool'\n"))
+    check((package.kind, package.name, package.version, package.about) == ("recipe", "tiny", "1.2-1", "A tiny tool"),
+          "a PKGBUILD in a file", vars(package))
+    check("a recipe for Arch Linux (PKGBUILD)" in m.about(package) and "built on this computer" in m.about(package),
+          "what is asked before it is built", m.about(package))
+    path = write("two/star-game.tar.gz", tar({"star-game/PKGBUILD": b"pkgname=x\n", "star-game/.SRCINFO": RECIPE.encode()}))
+    package = m.look(path)
+    check((package.kind, package.name, package.version) == ("recipe", "star-game", "1:2.1-3"), "one from the AUR, in an archive",
+          vars(package))
+    package = m.look(write("three/PKGBUILD", b"pkgver=$(date)\nbuild() { :; }\n"))
+    check(package.name == "three" and package.version == "", "one that says little is called after its folder", vars(package))
+
+    # What Python of nixpkgs installs, and a script made here.
+    folder = os.path.join(TMP, "built")
+    for where, what in (("nix/store/abc-python3-3.13/lib/python3.13/site-packages/tiny.py", "x = 1\n"),
+                        ("nix/store/abc-python3-3.13/bin/tiny", "#!/nix/store/abc-python3-3.13/bin/python3.13 -I\nx\n"),
+                        ("usr/share/tiny/a", "a\n")):
+        os.makedirs(os.path.dirname(os.path.join(folder, where)), exist_ok=True)
+        with open(os.path.join(folder, where), "w", newline="\n") as f:
+            f.write(what)
+    m._settle_built(folder)
+    with open(os.path.join(folder, "usr", "bin", "tiny"), encoding="utf-8") as f:
+        first = f.readline()
+    check(first == "#!/usr/bin/python3.13 -I\n" and not os.path.exists(os.path.join(folder, "nix"))
+          and os.path.isfile(os.path.join(folder, "usr", "lib", "python3.13", "site-packages", "tiny.py")),
+          "nothing of it stays in the folder of the tools", first)
+    outside = os.path.join(TMP, "outside")
+    os.makedirs(outside)
+    os.makedirs(os.path.join(folder, "nix", "store", "abc", "etc"))
+    with open(os.path.join(folder, "nix", "store", "abc", "etc", "evil"), "w") as f:
+        f.write("x")
+    os.symlink(outside, os.path.join(folder, "usr", "etc"))
+    try:
+        m._settle_built(folder)
+        check(False, "a link in it doesn't lead out")
+    except m.PackageError:
+        check(os.listdir(outside) == [], "a link in it doesn't lead out", os.listdir(outside))
+
+    web = os.path.join(TMP, "aur")
+    snapshots = os.path.join(web, "cgit", "aur.git", "snapshot")
+    os.makedirs(snapshots)
+    rows = [{"Name": n, "PackageBase": b, "Version": v, "Description": d, "NumVotes": votes} for n, b, v, d, votes in (
+        ("star-game", "star-game", "1:2.1-3", "A game with stars", 40), ("star-game-bin", "star-game-bin", "2.1-1", None, 90),
+        ("star-library", "star-library", "1.0-1", "A library", 2), ("bad name;", "x", "1", "", 1), ("bad", "../x", "1", "", 1))]
+    with gzip.open(os.path.join(web, "packages-meta-v1.json.gz"), "wt") as f:
+        json.dump(rows, f)
+    for name, text in (("star-game", RECIPE), ("star-library", "pkgbase = star-library\n\tpkgver = 1.0\n\tpkgrel = 1\n\n"
+                                                              "pkgname = star-library\n")):
+        with open(os.path.join(snapshots, name + ".tar.gz"), "wb") as f:
+            f.write(tar({name + "/PKGBUILD": f"pkgname={name}\n# to read\n".encode(), name + "/.SRCINFO": text.encode()}))
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=web))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    s.PARTS = os.path.join(TMP, "sources")
+    m._save(os.path.join(s.PARTS, "sources.json"), [
+        {"id": "aur", "name": "AUR", "kind": "aur", "on": True, "about": "Recipes.",
+         "address": f"http://127.0.0.1:{server.server_port}"}])
+    found, bad = s.search("star")
+    check([r["name"] for r in found] == ["star-game-bin", "star-game", "star-library"] and not bad,
+          "what most people voted for comes first", (found, bad))
+    check("from the AUR" in s.line(found[1], {}), "where it is from", s.line(found[1], {}))
+    said = s.about(found[1])
+    check("40 people voted for it" in said and "anybody can write" in said and "nobody at Arch Linux or Sona has checked" in said,
+          "what is asked", said)
+    check("# to read" in s.recipe("aur/star-game"), "its recipe can be read")
+    check(os.listdir(m._work()) == [], "nothing is left of that", os.listdir(m._work()))
+
+    built = []
+
+    def build(home, folder, log):
+        """makepkg's part: an Arch package of each."""
+        info = a.said(m._small(os.path.join(home, ".SRCINFO")))
+        name = next(iter(info["packages"]))
+        built.append(name)
+        os.makedirs(os.path.join(folder, "made"), exist_ok=True)
+        said = (f"pkgname = {name}\npkgver = {a.version(info)}\npackager = Made on this computer\narch = x86_64\n"
+                + ("depend = star-library\n" if name == "star-game" else ""))
+        out = []
+        for each in info["packages"]:
+            path = os.path.join(folder, "made", f"{each}-1-x86_64.pkg.tar.gz")
+            with open(path, "wb") as f:
+                f.write(tar({".PKGINFO": said.replace(f"pkgname = {name}", f"pkgname = {each}").encode(),
+                             f"usr/bin/{each}": (b"#!/bin/sh\n", 0o755)}))
+            out.append(path)
+        return out, ["star-library"] if name == "star-game" else []
+    asked, real = [], (a.build, m.make)
+
+    def make(package, log=None):
+        asked.append((package.name, package.version, package.maker, sorted(p.name for p in package.beside)))
+        return m.Made(package, [f"/nix/store/{len(asked)}-{package.ident}"], {"commands": [package.name]},
+                      tempfile.mkdtemp(dir=m._work()))
+    a.build, m.make = build, make
+    try:
+        m.add(s.get("aur/star-game"))
+        check(built == ["star-game", "star-library"] and asked == [("star-game", "1:2.1-3", "", ["star-library"])],
+              "a program comes with what it needs from there", (built, asked))
+        check(m.remembered()["star-game"]["origin"] == "aur/star-game" and os.listdir(m._work()) == [],
+              "it is known where it is from, and nothing is left over", os.listdir(m._work()))
+        check(s.update() == "Everything you have from package sources is the newest.", "nothing is newer", s.update())
+        rows[0]["Version"] = "1:2.2-1"
+        with gzip.open(os.path.join(web, "packages-meta-v1.json.gz"), "wt") as f:
+            json.dump(rows, f)
+        said = s.update()
+        check(said.startswith("Updated star-game 2.2") and m.remembered()["star-game"]["version"] == "1:2.2-1",
+              "a newer one is built, and only that", (said, asked))
+    finally:
+        a.build, m.make = real
+    server.shutdown()
+    server.server_close()
+    check("The AUR can't be reached" in s.read_again(), "without the internet, it says so", s.read_again())
 
 
 def every_part():

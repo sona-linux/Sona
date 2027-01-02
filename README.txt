@@ -3666,6 +3666,9 @@ shortcuts for those same buttons.
   Linux it was made for, and see, open and remove the ones you installed
   that way (see Package files, below). Enter on one says all about it, and
   Delete removes it.
+- Debian, Ubuntu and Arch Programs: find and install programs from Debian,
+  Ubuntu, and makers such as Google and Microsoft (see Debian, Ubuntu and
+  Arch programs, below).
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
 - Recommended Services (Alt+M): see Services below.
@@ -3984,9 +3987,9 @@ Alpine's and Android's .apk files are turned down, with the reason.
 
 Linda and Orca read these programs as they read others: windows made with
 GTK, Qt or wxWidgets, and programs built on Chrome or Firefox. Programs made
-with Java, and older ones made with GTK 2, need a part more, which few files
-bring. Some kinds of windows tell a screen reader nothing, on any Linux: those
-made with Tk, FLTK, Motif or Xaw.
+with Java, and older ones made with GTK 2, need a part more, which comes with
+them from Debian and Ubuntu Programs (below). Some kinds of windows tell a
+screen reader nothing, on any Linux: those made with Tk, FLTK, Motif or Xaw.
 Sona Manager says so and asks before it installs one. There are programs
 that draw their windows themselves, such as Sublime Text and many games, and
 that can't be seen from outside: there only the window's title is said. A few
@@ -4005,7 +4008,8 @@ program leaves only what it saved.
 
 Nobody at Sona checks these files. A program can read and change your files,
 so install only what you trust. Updates don't update these programs:
-install the newer file when there is one.
+install the newer file when there is one. (Programs from Debian, Ubuntu and
+Arch Programs, below, can be updated there.)
 
 In a terminal:
 
@@ -4013,6 +4017,84 @@ In a terminal:
     sona package look FILE
     sona package list
     sona package remove NAME
+
+Debian, Ubuntu and Arch programs
+--------------------------------
+
+On Debian and Ubuntu, programs come from package sources, with apt. Sona can
+take programs from those too: in Sona Manager, open Debian, Ubuntu and Arch
+Programs. Type a name or a word, press Enter, and the first program found is
+selected. Enter on a program says what it is and where it comes from, and
+asks. Then Sona Manager downloads it with what it needs, makes a package for
+Sona of it, installs it for your account, and offers to open it. Delete
+removes it. Nothing has to be typed in a terminal.
+
+Look in Get Software first: a program from there is made for Sona, and is
+updated with everything else. Not every program from Debian works here. It is
+for a program that Get Software doesn't have, or has too old.
+
+Choose package sources says which sources there are:
+
+- Debian's newest stable version, with tens of thousands of programs
+- Ubuntu 26.04, which is off at first, as it has much the same programs
+- the makers' own, for Google Chrome, Microsoft Edge, Visual Studio Code,
+  Firefox (Mozilla), Brave, Signal, Element and Sublime Text
+
+Update programs from here looks for newer versions of what you installed from
+these sources, and installs them. Sona's own updates don't do that, so press
+it now and then, above all for a web browser.
+
+How it works: apt itself reads the lists and downloads, as you and not as the
+administrator, in a folder of its own (.cache/sona/package-sources). It takes
+only what is signed with the source's key, and those keys come with Sona.
+What apt can't do on Sona is install: it writes into /usr, which Sona
+doesn't have. Sona Manager does that part as for a package file, so
+everything said there is true here too. The programs are listed in Package
+Files and Installed Programs as well, and can be removed there.
+
+In a terminal:
+
+    sona package search WORDS
+    sona package get NAME
+    sona package update
+    sona package sources
+
+Programs of Arch Linux, from the AUR
+------------------------------------
+
+The AUR is a place where users of Arch Linux put recipes for a hundred
+thousand programs. Most are hard to find elsewhere. It is off at first,
+because anybody can write such a recipe, and nobody at Arch Linux or Sona
+checks them. A recipe and its program can do harm. To switch it on: Sona
+Manager, Debian, Ubuntu and Arch Programs, Choose package sources, AUR.
+
+Then a search finds its programs too, after those of the other sources, the
+most liked ones first. Each says that it is from the AUR, and how many people
+voted for it. Read its recipe (AUR) shows the recipe of the selected program,
+so you can look at it before you install anything.
+
+Enter installs one, as with the others. This can take a minute or an hour: a
+recipe often has the program made from its source code, here on your
+computer. Sona Manager says what it is doing, and you can go on using the
+computer. What is needed for that is downloaded from NixOS's packages, and
+Nix's daily cleaning takes it away again.
+
+While a recipe is being made, it runs as you, never as the administrator. It
+sees its own folder, the computer's programs and settings, and the internet,
+but not your home folder: no files of yours, and no passwords saved there. That is not so for the finished program. It can do whatever
+your account can, like any program.
+
+Not every one works. Sona Manager says so when a recipe needs something that
+it can't find here. Recipes for drivers, for kernels and for other parts of
+the system don't work at all. Update programs from here makes the newer
+version when there is one. You can also press Enter on a file named PKGBUILD:
+that is such a recipe.
+
+In a terminal, to switch the AUR on, read a recipe and install it:
+
+    sona package sources on aur
+    sona package recipe NAME
+    sona package get NAME
 
 Community programs
 ------------------

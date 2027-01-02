@@ -242,6 +242,10 @@ MANAGER_TOPICS = [
      "package files install a file downloaded package deb debian ubuntu rpm fedora red hat "
      "opensuse arch pacman appimage snap flatpak nix closure void slackware tar.gz convert "
      "install from a file downloads website"),
+    ("sources", "Debian, Ubuntu and Arch Programs",
+     "debian ubuntu apt apt-get package sources repository repositories repos ppa deb mint synaptic "
+     "chrome google chrome edge microsoft edge visual studio code firefox mozilla brave signal element "
+     "sublime text update chrome aur arch user repository pkgbuild recipe makepkg yay paru"),
     ("defaults", "Default Programs",
      "default apps default browser default email file associations open with"),
     ("games", "Audio Games",
@@ -3844,6 +3848,17 @@ def package_files_module():
                 module = importlib.util.module_from_spec(spec)
                 loader.exec_module(module)
                 module.manager = OwnParts()
+                # Programs from the package sources of Debian, Ubuntu and
+                # others, and recipes from the AUR of Arch Linux.
+                for name, file in (("sources", "sona_package_sources"), ("recipes", "sona_package_aur")):
+                    loader = importlib.machinery.SourceFileLoader(
+                        file, os.path.join(os.path.dirname(path), file + ".py"))
+                    spec = importlib.util.spec_from_loader(file, loader)
+                    part = importlib.util.module_from_spec(spec)
+                    loader.exec_module(part)
+                    part.files = module
+                    setattr(module, name, part)
+                module.sources.recipes = module.recipes
                 PACKAGE_FILES = module
                 break
         else:
@@ -17182,6 +17197,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             self.build_tuning()
             self.build_advanced()
             self.build_package_files()
+            self.build_package_sources()
             self.build_get_software()
             self.build_games()
             self.build_teamtalk()
@@ -18124,6 +18140,9 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             here = self.current_id()
             if here == "packages":
                 self.package_remove()
+                return
+            if here == "sources":
+                self.source_remove()
                 return
             if here == "get-software":
                 self.sw_remove()
@@ -20086,8 +20105,8 @@ def run_gui(update=False, tab=None, fix=None, files=None):
         # The categories, in groups. A group is a line in the Categories
         # list that opens and closes, so the list stays short.
         GROUPS = [
-            ("software", "Software", ["get-software", "installed", "packages", "advanced",
-                                      "defaults", "games", "teamtalk"]),
+            ("software", "Software", ["get-software", "installed", "packages", "sources",
+                                      "advanced", "defaults", "games", "teamtalk"]),
             ("soundspeech", "Sound and Speech", ["sound", "miceffects", "speech", "clocksounds"]),
             ("devices", "Devices", ["keyboard", "shortcuts", "display", "bluetooth", "braille",
                                     "headset", "printers", "hardware", "tuning"]),
@@ -22317,7 +22336,7 @@ def run_gui(update=False, tab=None, fix=None, files=None):
                         package.forget()
                         self.say("Nothing was installed.")
                         go_on()
-                self.package_get(package.title, lambda log: files.make(package, log), go_on,
+                self.package_get(package.title, lambda log: files.sources.make(package, log), go_on,
                                  offer=not paths[1:], choose=choose)
             large = os.path.isfile(path) and os.path.getsize(path) > 10 ** 8
             self.work(f"Looking at {name}." + (" It is a large file, so this can take a minute." if large else ""),
@@ -22420,14 +22439,165 @@ def run_gui(update=False, tab=None, fix=None, files=None):
             if got:
                 self.show_text(got[1]["title"], package_files_module().details(*got))
 
-        def package_remove(self, name=None):
+        # ----- Debian, Ubuntu and Arch Programs -----
+        # Programs from the package sources of Debian, Ubuntu and some makers
+        # (sona_package_sources.py): found with a search, and installed as
+        # package files are.
+
+        def build_package_sources(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Programs that Debian, Ubuntu and some makers give out for their own "
+                      "Linux, such as Google Chrome. Type a name or a word, and press Enter. Sona "
+                      "Manager downloads the program and makes a package for Sona of it, for "
+                      "your account only. Not every program works, and the Sona team hasn't "
+                      "checked them. If Get Software has the same program, take that one. "
+                      "Choose package sources has more of them, such as the AUR of Arch Linux.")
+            self.source_entry = self.search_box(page, "Search:", "Search Debian, Ubuntu and Arch programs",
+                                                lambda w: self.source_search())
+            page.search_widget = self.source_entry
+            self.source_rows, self.source_turn = {}, 0
+            self.source_list = self.make_list("Programs found", None,
+                                              "Type a name in the search box, and press Enter.")
+            page.pack_start(self.titled("Programs found", self.source_list), True, True, 0)
+            self.keyed(self.source_list, {
+                "Return": self.source_install, "KP_Enter": self.source_install,
+                "Delete": self.source_remove, "KP_Delete": self.source_remove})
+            btns = self.buttons(page, [
+                ("Install the selected program", self.source_install),
+                ("Open the selected program", self.source_open),
+                ("Remove the selected program", self.source_remove),
+                ("Read its recipe (AUR)", self.source_recipe),
+                ("Update programs from here", self.source_update),
+                ("Choose package sources...", self.source_choose),
+                ("Read the lists again", self.source_read),
+            ])
+            self.add_tab(page, "Debian, Ubuntu and Arch Programs", [self.source_entry, self.source_list] + btns, "sources")
+
+        def source_search(self, quiet=False):
+            words = self.source_entry.get_text().strip()
+            if not words:
+                if not quiet:
+                    self.say("Type the name of a program, or a word for what it does.")
+                return
+            files = package_files_module()
+            self.source_turn += 1
+            turn = self.source_turn
+
+            def found(result, error):
+                if quiet and turn != self.source_turn:
+                    return          # another search was started since
+                if error:
+                    self.tell(str(result), True)
+                    return
+                rows, bad = result
+                have = files.remembered()
+                keep = self.selected(self.source_list)
+                self.source_rows = {row["id"]: row for row in rows}
+                self.fill(self.source_list, [(row["id"], files.sources.line(row, have)) for row in rows]
+                          or [("", "Nothing was found.")])
+                self.reselect(self.source_list, keep)
+                if quiet:
+                    return
+                count = f"{len(rows)} programs." if len(rows) != 1 else "1 program."
+                self.say(" ".join([count if rows else "Nothing was found." if files.sources.chosen() else "", *bad]).strip())
+                row = self.source_list.get_selected_row()
+                if rows and row and self.current_id() == "sources":
+                    row.grab_focus()
+            if quiet:
+                self.background(lambda: files.sources.search(words), found)
+            else:
+                self.work("Searching. The first time reads the lists from the internet.",
+                          lambda log: files.sources.search(words, log), found)
+
+        def source_picked(self):
+            name = self.need(self.source_list, "Search for a program first.")
+            return self.source_rows.get(name)
+
+        def source_mine(self):
+            """The name that the selected program is remembered by, when it is
+            installed; else None, and it says so."""
+            row = self.source_picked()
+            if not row:
+                return None
+            files = package_files_module()
+            name = files.sources.mine(row, files.remembered())
+            if not name:
+                self.say(f"{row['name']} isn't installed.")
+            return name
+
+        def source_after(self, result=None, error=False):
+            self.source_search(quiet=True)
+            if result or error:
+                self.package_after(str(result or "") or "It didn't work, and nothing says why.", error)
+
+        def source_install(self):
+            if not self.free():
+                return
+            row, files = self.source_picked(), package_files_module()
+            if not row:
+                return
+            have = files.remembered()
+            have = have.get(files.sources.mine(row, have))
+            if self.package_question(files.sources.about(row, have)) == "install":
+                self.package_get(row["name"], lambda log: files.sources.get(row["id"], log), self.source_after)
+
+        def source_open(self):
+            name = self.source_mine()
+            if name:
+                self.package_open(name)
+
+        def source_remove(self):
+            name = self.source_mine()
+            if name:
+                self.package_remove(name, self.source_after)
+
+        def source_recipe(self):
+            row = self.source_picked()
+            if not row:
+                return
+
+            def got(result, error):
+                if error:
+                    self.tell(str(result), True)
+                else:
+                    self.show_text(f"The recipe of {row['name']}", result)
+            self.work(f"Getting the recipe of {row['name']}.",
+                      lambda log: package_files_module().sources.recipe(row["id"]), got)
+
+        def source_update(self):
+            self.work("Looking for newer versions of the programs from package sources.",
+                      lambda log: package_files_module().sources.update(log), self.source_after)
+
+        def source_read(self):
+            self.work("Reading the lists of programs again.",
+                      lambda log: package_files_module().sources.read_again(log), self.source_after)
+
+        def source_choose(self):
+            if not self.free():
+                return
+            sources = package_files_module().sources
+            on, known = sources.chosen(), sources.sources()
+            picked = self.form("Package sources", [
+                (f"{s['name']}: {s['about']}".replace("_", "__"), "check", s["id"] in on) for s in known],
+                ok="_Save", intro="Which package sources to search. Each is asked only when you search here, "
+                                  "or update programs that came from it.")
+            if picked is not None:
+                try:
+                    sources.choose([s["id"] for s, yes in zip(known, picked) if yes])
+                except OSError as e:
+                    self.tell(f"Couldn't save that: {e.strerror or e}", True)
+                    return
+                self.say("Saved. The next search reads the lists that are new.")
+                self.background(sources.clear, lambda result, error: self.source_search(quiet=True))
+
+        def package_remove(self, name=None, done=None):
             if not self.free():
                 return
             got = self.package_picked(name)
             if got and self.ask(f"Remove {got[1]['title']} from your account?"):
                 self.work(f"Removing {got[1]['title']}.",
                           lambda log: package_files_module().remove(got[0], log),
-                          self.package_after)
+                          done or self.package_after)
 
         # ----- Community programs, in Get Software -----
         # Programs made by people in Sona's community (sona_community.py):

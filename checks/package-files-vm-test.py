@@ -1,8 +1,8 @@
 # checks/package-files-vm-test.py: package files in a whole Sona nobody sees,
 # with Linda reading and only the keyboard: Enter on a .deb in Sona Files, the
 # question, Enter to install it, yes to open it, its window, and Delete in
-# Package Files. Then Debian's own speech engine, as a voice of the system that is
-# measured.
+# Package Files. Then a program found and installed in Debian, Ubuntu and Arch Programs,
+# and Debian's own speech engine, as a voice of the system that is measured.
 # flake.nix says what the machine is made of.
 #
 # Installing takes Nix's downloads, so the machine needs the internet, which
@@ -152,6 +152,34 @@ else:
         run("test ! -e ~/.nix-profile/bin/space-game")
         key("alt+F4")
         time.sleep(2)
+    with part("A program of Debian is found in Sona Manager, installed and removed"):
+        m = mark()
+        machine.execute(person("sona gui --tab sources") + " >/dev/null 2>&1 &")
+        said(m, "Debian, Ubuntu and Arch Programs")
+        m = mark()
+        key("Tab")
+        said(m, "Search Debian, Ubuntu and Arch programs")
+        key("c", "o", "w", "s", "a", "y", "Return")
+        said(m, "Searching.", "cowsay: ", "from Debian", timeout=240)
+        m = mark()
+        key("Return")
+        said(m, "Install cowsay", "It comes from Debian")
+        key("Return")
+        said(m, "Installed cowsay for your account.", timeout=900)
+        # Away from the list and back: it says now that cowsay is installed.
+        key("Return")
+        time.sleep(2)
+        m = mark()
+        key("Tab", "shift+Tab")
+        said(m, "cowsay, installed")
+        print(run("~/.nix-profile/bin/cowsay hello from Debian"))
+        m = mark()
+        key("Delete")
+        said(m, "Remove cowsay from your account?")
+        key("alt+y")
+        said(m, "Removed cowsay", timeout=120)
+        key("Return")
+        run("test ! -e ~/.nix-profile/bin/cowsay")
     with part("Debian's own speech engine is a voice of the system"):
         name = machine.succeed(f"curl -fsS {DEBIAN} | grep -o 'speech-dispatcher-espeak-ng_[^\"]*_amd64.deb' "
                                "| sort -V | tail -1").strip()

@@ -57,6 +57,9 @@ PARTS = os.path.join(HERE, "package-files")
 # What of Sona Manager this uses (sona's package_files_module sets it): its
 # way to run Nix, to read nixpkgs, Flathub and Speech Dispatcher.
 manager = None
+# sona_package_sources.py and sona_package_aur.py, which Sona Manager puts
+# here too.
+sources = recipes = None
 
 
 NOT_CHECKED = ("Nobody at Sona has checked this file. A program can read and change your files, "
@@ -75,6 +78,7 @@ KINDS = {
     "closure": "a package for Sona and NixOS",
     "nix": "a Nix recipe",
     "flake": "a Nix flake",
+    "recipe": "a recipe for Arch Linux (PKGBUILD)",
     "archive": "an archive with a program in it",
 }
 # The ones whose files are unpacked and made into a Nix package here.
@@ -276,6 +280,8 @@ def kind_of(path):
     if os.path.getsize(path) == 0:
         raise PackageError("The file is empty. Download it again.")
     lower = os.path.basename(path).lower()
+    if lower == "pkgbuild":
+        return "recipe", None
     raw, inner = _head(path)
     if raw[:8] == b"!<arch>\n":
         if raw[8:21] == b"debian-binary":
@@ -328,6 +334,8 @@ def kind_of(path):
         if "install/slack-desc" in names or "install/doinst.sh" in names:
             return "slackware", names
         top = [n for n in names if n.count("/") <= 1]
+        if any(n.rsplit("/", 1)[-1] == "PKGBUILD" for n in top):
+            return "recipe", names
         for wanted, kind in (("flake.nix", "flake"), ("package.nix", "nix"), ("default.nix", "nix")):
             if any(n.rsplit("/", 1)[-1] == wanted for n in top):
                 return kind, names
@@ -519,6 +527,10 @@ def _member(path, *names):
     return b""
 
 
+# Who made a package, in one that a recipe made here (package-files/makepkg.nix).
+BUILT_HERE = "Made on this computer"
+
+
 def _look_arch(path):
     f = collections.defaultdict(list)
     for line in _member(path, ".PKGINFO").decode("utf-8", "replace").splitlines():
@@ -531,8 +543,9 @@ def _look_arch(path):
 
     def bare(words):
         return [re.split(r"[<>=:]", w)[0] for w in words]
+    maker = _person((f["packager"] or [""])[0])
     return Package(path, "arch", name, (f["pkgver"] or [""])[0], about=(f["pkgdesc"] or [""])[0],
-                   maker=_person((f["packager"] or [""])[0]).replace("Unknown Packager", ""),
+                   maker="" if maker in ("Unknown Packager", BUILT_HERE) else maker,
                    machine=(f["arch"] or [""])[0], needs=[[n] for n in bare(f["depend"])],
                    gives=bare(f["provides"]))
 
@@ -856,7 +869,7 @@ def _look(path, beside):
                _look_arch(path) if kind == "arch" else _look_xbps(path) if kind == "xbps" else
                _look_slackware(path) if kind == "slackware" else
                _look_appimage(path) if kind == "appimage" else _look_snap(path) if kind == "snap" else
-               _look_closure(path) if kind == "closure" else
+               _look_closure(path) if kind == "closure" else recipes.look(path) if kind == "recipe" else
                _look_nix(path, kind, names) if kind in ("nix", "flake") else
                _look_archive(path, names) if kind == "archive" else _look_flatpak(path, kind))
     _fits(package)
@@ -924,7 +937,7 @@ def about(package, have=None):
     if package.kind in CONVERTED:
         said.append("Sona Manager makes a package for Sona of it. What it needs besides is "
                     "downloaded: the first time that can be a few hundred megabytes.")
-    if package.kind in ("nix", "flake"):
+    if package.kind in ("nix", "flake", "recipe"):
         said.append("It is built on this computer, which can take a while.")
     return " ".join(said) + "\n\n" + NOT_CHECKED
 
@@ -979,11 +992,48 @@ def unpack(package, folder):
                  "files.plist", "INSTALL", "REMOVE"):
         if package.kind in ("arch", "xbps") and os.path.lexists(os.path.join(folder, name)):
             os.remove(os.path.join(folder, name))
+    if package.kind == "arch":
+        _tidy(folder)
+        _settle_built(folder)
     if package.kind == "slackware":
         _tidy(folder)
         _slackware_links(folder)
         shutil.rmtree(os.path.join(folder, "install"), ignore_errors=True)
     _tidy(folder)
+
+
+def _settle_built(folder):
+    """What a recipe built here (sona_package_aur.py) with the tools of
+    nixpkgs: their Python installs into its own folder of the Nix store and
+    not into /usr, and a script can name a program in there. That folder may
+    be gone tomorrow, when Nix cleans up. The package itself doesn't say
+    where it was built: a recipe can write its own maker into it."""
+    store, usr = (os.path.join(os.path.realpath(folder), *p) for p in (("nix", "store"), ("usr",)))
+    for name in os.listdir(store) if os.path.realpath(store) == store and os.path.isdir(store) else []:
+        for where, folders, names in os.walk(os.path.join(store, name)):
+            to = os.path.normpath(os.path.join(usr, os.path.relpath(where, os.path.join(store, name))))
+            if os.path.realpath(to) != to:
+                raise PackageError("A link in it leads out of the package, so it isn't installed.")
+            os.makedirs(to, exist_ok=True)
+            for each in names + [n for n in folders if os.path.islink(os.path.join(where, n))]:
+                if not os.path.lexists(os.path.join(to, each)):
+                    os.rename(os.path.join(where, each), os.path.join(to, each))
+    if os.path.realpath(store) == store:
+        _wipe(os.path.join(folder, "nix"))
+    for where, _, names in os.walk(folder):
+        for each in names:
+            path = os.path.join(where, each)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            with open(path, "rb") as f:
+                if f.read(13) != b"#!/nix/store/":
+                    continue
+                f.seek(0)
+                first, rest = f.readline(), f.read()
+            mode = os.stat(path).st_mode
+            with open(path, "wb") as f:
+                f.write(re.sub(rb"^#!/nix/store/[^/\s]+/bin/", b"#!/usr/bin/", first) + rest)
+            os.chmod(path, mode)
 
 
 def _slackware_links(folder):
@@ -1236,8 +1286,10 @@ def _place(folder, path):
 class Needs:
     """Turns what a package asks for into names of nixpkgs."""
 
-    def __init__(self):
+    def __init__(self, arch=False):
         names = _load(os.path.join(PARTS, "names.json"), {})
+        # Arch's own names for what has another name in nixpkgs.
+        self.arch = _load(os.path.join(PARTS, "arch.json"), {}) if arch else {}
         self.libraries = _libraries()
         self.lower = {lib.lower(): lib for lib in self.libraries}
         self.programs = names.get("programs", {})
@@ -1279,6 +1331,14 @@ class Needs:
                 return
             if name.startswith("/"):
                 name = os.path.basename(name)
+            if name in self.arch and not self.skip.match(name):
+                attr = self.arch[name]
+                if attr.startswith("python3Packages."):
+                    self.needs_python = True
+                    self.want["python"][attr.split(".", 1)[1]] = name
+                else:
+                    self.want["programs"][attr] = name
+                return
             if name in self.programs:
                 for attr in self.programs[name].split():
                     self.want["programs"][attr] = name
@@ -1493,7 +1553,7 @@ def plan(package, folder):
             and any(e.interpreter for e in programs.values()):
         raise PackageError(f"{package.title} is made for a Linux with another kind of basic library "
                            "(musl), and can't run on Sona. Look for the one for glibc.")
-    needs = Needs()
+    needs = Needs(arch=package.kind == "arch")
     absent = []
     own = {os.path.basename(p) for p in programs} | {e.soname for e in programs.values()}
     for where, _, files in os.walk(folder):
@@ -1666,6 +1726,33 @@ def _java_bridge(folder):
         + "${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}"}
 
 
+def wanted(package):
+    """The names of the packages that this one asks for and that have to come
+    from where it comes from (sona_package_sources.py): with the libraries
+    that nixpkgs doesn't have, and the other parts of the program."""
+    folder = tempfile.mkdtemp(prefix="make-", dir=_work())
+    try:
+        for each in [*package.beside, package]:
+            unpack(each, os.path.join(folder, "files"))
+        said = plan(package, os.path.join(folder, "files"))
+    finally:
+        _wipe(folder)
+    needs, out = Needs(), []
+    for lib in said["absent"]:
+        # By its name, or else every library that it asks for and that
+        # nixpkgs doesn't have under that name.
+        out += _where(package, [lib]) or [
+            n for p in [package, *package.beside] for asked in p.needs for n in asked[:1]
+            if re.match(r"lib.*\d", n) and not needs._debian_library(n)]
+    out = [n for n in out if not needs.skip.match(n)]
+    for name in (n for p in [package, *package.beside] for asked in p.needs for n in asked):
+        # Compiled parts of a Perl program work with one version of Perl only.
+        m = re.fullmatch(r"perlapi-(5\.\d+)[\d.]*", name)
+        if m:
+            out += ["perl", "perl-base", "perl-modules-" + m.group(1), "libperl" + m.group(1)]
+    return list(dict.fromkeys(out + said["lacking"] + said["wished"]))
+
+
 def _environment(said):
     """The environment in a snap's own words, which may use $SNAP and so on."""
     return {str(k): re.sub(r'(["`\\])', r"\\\1", str(v)).replace("$(", "\\$(")
@@ -1791,6 +1878,10 @@ def make(package, log=lambda line: None):
             return _make_closure(package, folder, log)
         if package.kind in ("nix", "flake"):
             return _make_nix(package, folder, log)
+        if package.kind == "recipe":
+            made = make(recipes.make(package, folder, log), log)
+            _wipe(folder)
+            return made
         log("Progress: Unpacking.")
         files = os.path.join(folder, "files")
         for each in [*package.beside, package]:
@@ -1959,6 +2050,9 @@ def problem(made):
         return (f"{made.package.title} is made for a newer Linux than this one: it needs a newer version of the "
                 "basic library that every program uses. It won't start. An update of Sona may bring that, or "
                 "its maker may have a file for older Linuxes. Install it anyway?")
+    if lacking and not missing and made.package.more.get("origin"):     # it was looked for there
+        return (f"{made.package.title} is only a part of the program without {_and(lacking)}, which its package "
+                "source doesn't have. It may not start. Install it anyway?")
     if lacking and not missing:
         return (f"{made.package.title} is only a part of the program without {_and(lacking)}, and may not "
                 f"start. Better: download {_and(lacking)} from where this file came from, into the same "
@@ -1969,11 +2063,14 @@ def problem(made):
         libs = _and(list(dict.fromkeys(families.get(_build_of(lib), lib) for lib in missing))[:4])
         return (f"{made.package.title} only works with {libs} as the Linux has it that the program was made for, "
                 "and not with the one that NixOS has. It probably won't start. See if its maker also has an "
-                "AppImage, which brings what it needs, or look for the program in Get Software. Install it "
-                "anyway?")
+                "AppImage, which brings what it needs, or look for the program in Get Software, or in Debian and "
+                "Ubuntu Programs. Install it anyway?")
     if missing:
         libs = _and(missing[:4]) + (f" and {len(missing) - 4} more" if len(missing) > 4 else "")
         where = _where(made.package, missing)
+        if made.package.more.get("origin"):     # it was looked for there
+            return (f"{made.package.title} needs {libs}, which neither NixOS nor its package source has. It "
+                    "probably won't start. Install it anyway?")
         how = "" if where else "See if its maker also has an AppImage, which brings what it needs. "
         if where + lacking:
             how += (f"Better: download {_and(where + lacking)} from where this file came from, into the same "
@@ -1989,8 +2086,11 @@ def problem(made):
                 "programs use. Install it anyway?")
     silent = made.report.get("silent", [])
     if silent:
+        better = "" if made.package.more.get("origin") or not {"Java", "GTK 2"} & set(silent) else (
+            "If Debian and Ubuntu Programs has it, take it from there: that one comes with what a screen "
+            "reader needs. ")
         return (f"{made.package.title} makes its windows with {_and(silent)}, and they tell a screen reader "
-                f"nothing. Linda and Orca would only say the title of a window. Install it anyway?")
+                f"nothing. Linda and Orca would only say the title of a window. {better}Install it anyway?")
     return ""
 
 
@@ -2025,6 +2125,8 @@ def details(name, entry):
     if entry.get("version"):
         lines.append("Version: " + entry["version"])
     lines.append(f"Made from: {entry.get('file', '')}, {KINDS.get(entry.get('kind'), 'a package')}")
+    if entry.get("origin") and sources:
+        lines.append(f"From the package source: {sources.name_of(entry['origin'])}")
     if entry.get("when"):
         lines.append("Installed: " + time.strftime("%A %d %B %Y, %H:%M", time.localtime(entry["when"])))
     menu = list(dict.fromkeys(n for n, _ in entry.get("menu", [])))
@@ -2179,6 +2281,11 @@ def _add(made):
              "about": package.about, "file": os.path.basename(package.path), "paths": made.paths,
              "menu": made.report.get("menu", []), "commands": made.report.get("commands", []),
              "when": int(time.time()), "voices": (old or {}).get("voices", [])}
+    if package.more.get("origin"):
+        # For newer versions, also of the parts that came with it (update in
+        # sona_package_sources.py).
+        entry.update(origin=package.more["origin"], parts={p.name: p.version for p in package.beside},
+                     despite=bool(problem(made)))
     # Known from here on, also when something goes wrong with its voices.
     _remember(name, entry)
     entry["voices"] = _add_voices(name, made.paths)
@@ -2479,7 +2586,7 @@ HELP = """sona package install FILE   install a package file, whatever Linux it 
 sona package look FILE      what a package file is, without installing it
 sona package list           what you installed from package files
 sona package remove NAME    remove one of them
---yes after install answers its questions with yes."""
+--yes after install or get answers its questions with yes."""
 
 
 def rows(have=None):
@@ -2508,7 +2615,7 @@ def cli(argv):
     try:
         if cmd in ("install", "add") and args:
             for path in args:
-                package = look(path)
+                package, build = look(path), sources.make if sources else make
                 if not _ask(about(package, installed().get(package.ident)), yes):
                     package.forget()
                     print("Nothing was installed.")
@@ -2516,7 +2623,7 @@ def cli(argv):
                 if package.kind in ("flatpak", "flatpakref"):
                     print(add_flatpak(package, log))
                     continue
-                made = make(package, log)
+                made = build(package, log)
                 while made is None:
                     print("There is more than one program in it:")
                     for i, (_, words) in enumerate(package.choices, 1):
@@ -2528,7 +2635,7 @@ def cli(argv):
                         package.forget()
                         print("Nothing was installed.")
                         return 1
-                    made = make(package, log)
+                    made = build(package, log)
                 wrong = problem(made)
                 if wrong and not _ask(wrong, yes):
                     made.forget()
@@ -2543,6 +2650,8 @@ def cli(argv):
                 print(about(package).split("\n\n")[0].split("? ", 1)[-1])
                 print(f"Name: {package.name}\nVersion: {package.version}")
             return 0
+        if sources and (done := sources.cli(cmd, args, yes)) is not None:
+            return done
         if cmd == "list":
             lines = rows()
             print("\n".join(f"{name}: {words}" for name, words in lines)
@@ -2555,7 +2664,7 @@ def cli(argv):
     except (PackageError, RuntimeError, OSError) as e:
         print(f"Error: {e}")
         return 1
-    print(HELP)
+    print(HELP + ("\n" + sources.HELP if sources else ""))
     return 0 if cmd in ("help", "--help") else 2
 
 

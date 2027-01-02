@@ -112,7 +112,7 @@ _sona() {
       ;;
     package)
       if (( CURRENT == 3 )); then
-        compadd install look list remove
+        compadd install look list remove search get update sources
       elif [[ "${words[3]}" == (install|look) ]]; then
         _files
       fi

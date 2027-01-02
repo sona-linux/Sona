@@ -38,6 +38,27 @@ January 2, 2027
 January 1, 2027
 ---------------
 
+- Programs from the AUR, where users of Arch Linux share recipes for a hundred
+  thousand programs, can be found and installed in Sona Manager. It is off
+  until you switch it on, because anybody can write such a recipe and nobody
+  checks them: open Debian, Ubuntu and Arch Programs, which was called Debian
+  and Ubuntu Programs, then Choose package sources. A search finds the AUR's
+  programs then too, Read its recipe shows what one does, and Enter installs
+  it. Your computer makes the program from the recipe, which can take a
+  minute or an hour, and the recipe can't see your files while it is made. Not
+  every one works. To switch it off again: the same button. In a terminal:
+  sona package sources on aur. By Josh Kennedy.
+- Programs from Debian, Ubuntu and makers such as Google are in Sona Manager:
+  the new category Debian and Ubuntu Programs. Type a name, press Enter, and
+  Enter on a program installs it for your account, with what it needs. Delete
+  removes it, and a button updates them. It has Debian's tens of thousands of
+  programs, and Google Chrome, Microsoft Edge, Visual Studio Code, Firefox,
+  Brave, Signal, Element and Sublime Text from their makers; Ubuntu can be
+  switched on with Choose package sources. apt reads the lists and downloads,
+  and takes only what is signed with the source's key. Not every program
+  works, and the Sona team hasn't checked them: if Get Software has the same
+  one, take that. In a terminal: sona package search and sona package get. By
+  Josh Kennedy.
 - Package files from the internet install with Enter. Download a program for
   any common Linux, press Enter on the file in Sona Files or on the Desktop,
   and Sona Manager opens, says what it is, and installs it, with no terminal.
