@@ -526,14 +526,11 @@ with subtest("The screen reader reads the Sona desktop's own windows"):
     machine.sleep(2)
     record("files")
     machine.execute(person("xdg-open /home/sona") + " >/dev/null 2>&1 &")
-    machine.wait_until_succeeds(person("xdotool search --class caja"), timeout=60)
+    machine.wait_until_succeeds(person("xdotool search --class sona-files"), timeout=60)
     machine.sleep(8)
     loud = heard("files")
     assert loud > HEARD, f"The file manager opened and the screen reader said nothing ({loud})."
     said("files-down", "Down", 4, "Down Arrow moved in the file manager's list")
-    # Caja, the file manager, did not put its own Desktop (a field of
-    # icons) over the Sona desktop's.
-    machine.fail(person("xdotool search --classname desktop_window"))
     # Alt+Tab, held: Tab twice, then let go. Two windows are open (the
     # text editor and the file manager), so this lands on another window.
     machine.sleep(2)
@@ -635,9 +632,9 @@ with subtest("A USB stick is made ready when plugged in, said aloud, and removed
     machine.sleep(10)
     loud = heard("usb-stick")
     assert loud > HEARD, f"A USB stick was plugged in and nothing was said ({loud})."
-    # It is in the Main Menu's Places too, and opens in Caja from there.
+    # It is in the Main Menu's Places too, and opens in Sona Files from there.
     places = machine.succeed(person("sona-menu --places"))
-    assert "STICK    caja --no-desktop file:///run/media/sona/STICK" in places, places
+    assert "STICK    sona-files file:///run/media/sona/STICK" in places, places
     # It is on the Desktop, after the home folder and the trash. The Menu
     # key there offers Safely remove.
     machine.succeed(person("xdotool key super+d"))
@@ -736,13 +733,15 @@ with subtest("MATE can be chosen instead of the Sona desktop, and back"):
     # (Marco's command line is plainly "marco".)
     machine.wait_until_succeeds("pgrep -u sona -f '^(/[^ ]*/)?[.]?marco( |$)'", timeout=120)
     machine.wait_until_succeeds("pgrep -u sona -f 'mate-panel'", timeout=120)
-    # Sona's additions in MATE: the Super key opens MATE's menu, USB drives
-    # are said aloud, the accessibility guard.
+    # Sona's additions in MATE: the Super key opens MATE's menu, the Desktop
+    # is Sona's list (Caja, which drew it, is gone), the accessibility guard.
     # (A Python program's command line has its wrapper's name,
     # .sona-desktop-wrapped.)
-    for part in ("sona-super-tap(-wrapped)? --mate-menu", "sona-desktop(-wrapped)? drives",
+    for part in ("sona-super-tap(-wrapped)? --mate-menu", "sona-desktop(-wrapped)?$",
                  "sona-reader(-wrapped)? guard"):
         machine.wait_until_succeeds(f"pgrep -u sona -f -- '{part}'", timeout=60)
+    machine.wait_until_succeeds(person("xdotool search --class sona-desktop"), timeout=60)
+    machine.fail("pgrep -u sona -f caja")
     machine.fail("pgrep -u sona -f 'bin/[.]?sxhkd'")
     machine.wait_until_succeeds("pgrep -u sona -f 'linda'", timeout=120)
     machine.sleep(10)

@@ -746,7 +746,7 @@ def behind():
         if late < LATE:
             return None
         return (f"Sona's copy, github.com/{copy}, does not have the newest from {original}, which is "
-                f"{int(late // 86400)} days old. On Chase's computer, tools/sync-mirrors.sh {name} says why.")
+                f"{int(late // 86400)} days old. The Sync mirrors job (sync-mirrors.yml) says why.")
 
     found = {}
     with concurrent.futures.ThreadPoolExecutor(8) as pool:

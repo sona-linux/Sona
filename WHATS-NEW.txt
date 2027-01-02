@@ -27,6 +27,128 @@ January 1, 2027
   selected account. In a terminal: sona cloud. Nothing changes for accounts
   you have already: they stay in the Cloud folder and work as before, until
   you change them.
+- Infovox 330, new voices for Linda, Orca and Fenrir: sixteen of them, in
+  American and British English, Danish, Dutch, Finnish, French, German,
+  Icelandic, Italian, Norwegian, Spanish and Swedish. It is the original
+  engine, and it runs without Wine. It is not installed unless you choose it:
+  Sona Manager, Get Software, Speech and accessibility, Infovox 330, Install,
+  or in a terminal: sona add infovox-330. It is a large download. Then choose
+  it in Sona Manager, Speech, Speech Dispatcher engine. Your voice stays as it
+  is until you do. The command infovox330-voices makes voices of your own from
+  these, and infovox330-settings lists the settings. To remove it: Sona
+  Manager, Installed Programs, or sona remove infovox-330.
+- Reborn voices: eleven old speech synthesizers for Linda, Orca and Fenrir,
+  their engines rebuilt in C, so they need no Windows and no old files:
+  WinSpeech, ProVoice, CyberTalk, AcuVoice, SmoothTalker (the voice of Dr.
+  Sbaitso), SoftVoice, Keynote GOLD in six languages, Infovox 230 in twelve,
+  Prose 2000, MITalk and Orpheus in 26. Each engine's own settings have a
+  command: softvoice-settings, for example, lists SoftVoice's, and
+  softvoice-settings Octave 1 changes one, heard in the next words spoken.
+  Infovox 230 comes in two versions, 2.2 of 2002 and 1.12 of 1998, which
+  pronounce words differently. Choose one in Sona Manager, Speech, Infovox
+  230 synth version, or in your screen reader, by a voice with "synth
+  version" in its name.
+  They are not installed unless you choose them:
+  Sona Manager, Get Software, Speech and accessibility, Reborn voices,
+  Install, or in a terminal: sona add reborn-voices. Your computer builds
+  them, which takes some minutes. Then choose one in Sona Manager, Speech, Speech
+  Dispatcher engine. Your voice stays as it is until you do. To remove
+  them: Sona Manager, Installed Programs, or sona remove reborn-voices.
+- The Sona desktop has a Start button, at the bottom left of the screen, as
+  on Windows. A click or a finger on it opens the Main Menu, so someone who
+  looks at your screen finds it too. On the Desktop, Tab goes to it, and
+  Enter or Space opens the menu. Tab again or Escape goes back. The Windows
+  key opens the menu as before. The button's bar is always in sight, so
+  windows that fill the screen are a little less tall. If you don't want
+  it: Sona Manager, Desktops, "Show the Start button at the bottom of the
+  screen".
+- Programs that started before Linda can be read too. Browsers such as
+  Chromium and Brave, programs such as Discord and VSCodium, and older
+  ones made with Qt 5 ask only once, as they start, whether a screen
+  reader wants to read them. One that started at login before Linda was
+  ready, or while she was off, stayed silent until you closed it and
+  opened it again. Now they are told at login to be readable, also
+  programs you add yourself. It works from your next log in. Of a
+  program that gives screen readers nothing at all, Linda still says only
+  the title. To go without it, see "Good to know" in the manual.
+- Fenrir Voice says what it only showed before: that it looks for voices,
+  and that a synthesizer does not say which voices it has. This comes by
+  itself if you have added Fenrir Voice. Nothing else changes.
+- ARSS reads RSS and Atom feeds, plays podcasts and lists Czech TV and
+  radio programmes, including Nova Sport 3 to 6 and Oneplay Sport 1 to 4.
+  With two or more feeds or podcasts, open All to read articles or
+  browse episodes together. Sort them by date or by source.
+  Use the arrow keys to move through a list even when the mouse pointer
+  is over it. Press Enter to open the item. From articles or episodes,
+  press Backspace to return to the same subscription. Press it again to
+  focus the RSS or Podcasts tab. Add or remove ARSS in Sona Manager under
+  Get Software, or use "sona add arss" and "sona remove arss".
+- Opening a cloud account folder (OneDrive, Google Drive and the others
+  in the Cloud folder) no longer locks the desktop up while the service
+  answers slowly. The folder is read in the background, Files says it is
+  still reading, and everything else keeps working meanwhile.
+- Klango, the audio portal and social network for blind people, can now be
+  added in Sona Manager (Get Software), or with sona add klango. It is
+  Klango 4 for Linux, a beta version, so Wine is not needed. The first
+  start downloads it from klango.online (about 320 MB, said aloud). Klango
+  talks by itself, so the screen reader stays quiet while it is open. It
+  also talks on older computers, where Klango's own voice does not work:
+  Sona gives it Linda's OpenEVV there. It is in the menu under Internet.
+  If you don't add it, nothing changes. Removing it leaves your Klango
+  files in your home folder.
+- System Monitor says how your computer is doing, in plain words. It is in
+  the Main Menu, and it is the This computer tab (Alt+T) of the Task Manager
+  (Control+Shift+Escape). The first line says whether anything is wrong, and
+  what would help. Then one line each for the processor, memory, disks,
+  heat, fans, graphics card, network and battery. Enter says more, such as
+  which programs use the most. Control+C copies it all. It takes the place
+  of MATE's System Monitor, which drew graphs.
+- Folders come before files now, on the Desktop and in Sona Files, whatever
+  the order is. If you like them mixed, pick that in Preferences.
+- Places and drives in Sona Files: Alt+P, or that line in the Menu key's menu.
+  First come your drives, with how much space is free, also ones that are
+  plugged in but not open yet, and Safely remove. Then your folders, the
+  trash and your servers. A letter goes to one at once. When a drive is
+  plugged in, your home folder says so when you open it.
+- Sona Files has Preferences (Control+Comma, or the Edit menu). You pick the
+  order, folders before files or mixed, whether each folder opens in a window
+  of its own, and the folder it starts in: your home folder, one of your
+  usual folders, the last one you were in, or any folder you pick yourself.
+  Each choice counts at once.
+- The System Tray is a part of the Sona desktop now. Super+B lists the
+  programs that keep running in the background, with the menu each has in
+  the tray on Windows: Linda's own menu is there too. After them come the
+  network, the volume, the battery, Bluetooth and the time. It works from
+  your next log in. Some programs, such as Discord and Zoom, then go on
+  running in the tray when you close their window; Super+B has their Quit.
+  If you don't want that: Sona Manager, Desktops, "Offer programs the System
+  Tray". If you had switched it off, it stays off. Made by Kevin.
+- Shift+Enter shows what can be done with what you are on: on the Desktop, in
+  Sona Files and in the Main Menu. It opens the same menu as the Menu key
+  and Shift+F10, which still work. Enter alone opens, as before.
+- Windows+E (Super+E) opens Sona Files, the new file manager below, on your
+  home folder. If you had put something of your own on that key, yours
+  stays.
+- Sona Files, a new file manager: any folder as a plain list, with the same
+  keys and the same menu as the Desktop. Enter goes into a folder, and
+  Backspace goes out again. Control+F finds files by name. In the trash,
+  Enter puts a file back where it was. Alt+G has your folders, the trash,
+  your drives, and Servers: FTP, FTPS, SFTP, Windows shared folders and
+  WebDAV, with the same keys as your own folders. It is in the Main Menu as
+  Sona Files. F1 there lists every key. Control+Enter opens a folder in a
+  separate window, and Control+Shift+Enter in another tab; Control+Tab goes
+  from tab to tab, and Control+W closes one. If you want every folder in a
+  window of its own, choose that in the View menu.
+- Sona Files takes the place of Caja, which is gone. Your folders, USB
+  drives and "Show in folder" in a web browser open in Sona Files. Your
+  files and bookmarks are where they were. Connect to Server in the Main
+  Menu opens Sona Files' own window. Places has no Network any more: type
+  the address of the other computer in Connect to Server. In MATE, the
+  desktop is now the same plain list as on the Sona desktop. If you chose
+  another file manager yourself, it stays.
+- On the Desktop and in Sona Files, Space picks a file, so that you can copy,
+  move, send or delete several at once. Control+A picks all, and Escape lets
+  go of them. (Space used to open the file on the Desktop, as Enter does.)
 - The menus know what they are on. On the Desktop, the Menu key on a file
   now has, right after Open, what fits that kind of file: the other
   programs made for it; Play the music in it, on a folder; Save just the

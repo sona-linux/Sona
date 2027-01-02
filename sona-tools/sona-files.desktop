@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Files
+Comment=Your folders and files as a plain list, with the same keys as the Desktop
+Exec=sona-files %U
+Icon=system-file-manager
+Terminal=false
+StartupWMClass=sona-files
+Categories=System;FileManager;GTK;
+MimeType=inode/directory;
+Keywords=file manager;folder;folders;copy;move;trash;usb;drive;documents;

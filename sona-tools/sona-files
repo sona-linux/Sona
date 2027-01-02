@@ -1,0 +1,3 @@
+#!/bin/sh
+# sona-files [FOLDER...]: Sona Files, a folder as a plain list (sona-desktop).
+exec "$(dirname "$0")/sona-desktop" files "$@"

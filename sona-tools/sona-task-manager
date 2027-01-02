@@ -4,6 +4,9 @@ stuck, as Control+Shift+Escape does on Windows.
 
     sona-task-manager           opens the window, or brings it forward if
                                 it is open. Control+Shift+Escape does this.
+    sona-task-manager computer  the same, on the This computer tab. System
+                                Monitor in the menu does this.
+    sona-task-manager --text    prints what that tab says.
     sona-task-manager --help    this text.
 
 The Programs tab lists the programs that have a window, one line each
@@ -14,6 +17,14 @@ programs tab lists your other programs, the ones without a window. Each
 line also says how much memory the program uses, and how much of the
 processor.
 
+The This computer tab says how the computer itself is doing, in plain
+words: first whether anything is wrong, and what would help; then the
+processor, the memory, the disks, the heat, the fans, the graphics card,
+the network, the battery, and how long it has been on. Enter or Alt+M says
+more about the line you are on, such as which programs use the most.
+Control+C or Alt+O copies it all, to send to somebody.
+
+    F5                  Say the line you are on again, as it is now.
     Delete or Alt+E     End task: the program is asked to close, as Alt+F4
                         would (or, if it does not answer or has no window,
                         to stop). After five seconds you are told whether
@@ -339,6 +350,353 @@ class Usage:
             seen[key] = (now, p.ticks)
         self.last = seen
         return result
+
+
+# ---------- how the computer is doing ----------
+
+FINE, WATCH, BAD = 0, 1, 2
+GB = 1024 ** 3
+
+
+def size_text(size):
+    """A size the way people say it: "3.2 gigabytes"."""
+    for unit, word in ((1024 ** 4, "terabyte"), (GB, "gigabyte"), (1024 ** 2, "megabyte"), (1024, "kilobyte")):
+        if size >= unit:
+            n = size / unit
+            n = f"{n:.1f}".removesuffix(".0") if n < 9.95 and unit >= GB else str(round(n))
+            return f"{n} {word}{'' if n == '1' else 's'}"
+    return "next to nothing"
+
+
+def a_second(size):
+    return f"{size_text(size)} a second" if size >= 1024 else "next to nothing"
+
+
+def fahrenheit():
+    """Whether heat is said in Fahrenheit: by the country of the language."""
+    for name in ("LC_ALL", "LC_MEASUREMENT", "LANG"):
+        value = os.environ.get(name)
+        if value:
+            return value.split(".")[0].endswith(("_US", "_LR", "_BS", "_KY", "_PW"))
+    return False
+
+
+def degrees(celsius):
+    return f"{round(celsius * 9 / 5 + 32)} degrees Fahrenheit" if fahrenheit() else f"{round(celsius)} degrees"
+
+
+def how_long(seconds):
+    minutes = int(seconds // 60)
+    days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
+    parts = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in
+             ((days, "day"), (hours, "hour"), (minutes, "minute")) if n]
+    return " and ".join(parts[:2]) or "less than a minute"
+
+
+def number(path):
+    try:
+        with open(path) as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def words(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class Fact:
+    """One line of This computer. words is how it is ("hardly busy"); the
+    screen reader says the line you are on again only when that changes,
+    not for every new number."""
+
+    wids = ()
+    window = False
+    pid = 0
+
+    def __init__(self, key, name, words, numbers="", level=FINE, more="", fix=""):
+        self.key, self.name, self.words, self.numbers = key, name, words, numbers
+        self.level, self.more, self.fix = level, more, fix
+
+    def main_text(self):
+        return f"{self.name}: {self.words}."
+
+    def text(self):
+        return self.main_text() + (f" {self.numbers}." if self.numbers else "")
+
+
+class Computer:
+    """Reads how the computer is doing. root: where /proc and /sys are, for
+    tests."""
+
+    def __init__(self, root="/"):
+        self.proc, self.sys = os.path.join(root, "proc"), os.path.join(root, "sys")
+        self.last = {}            # what was counted last time: name -> (when, numbers)
+        self.card = None          # what nvidia-smi said: (percent, celsius, used, total)
+        self.card_asked = 0.0
+
+    def rate(self, name, numbers):
+        """How much each number grew in a second since the last time."""
+        now, before = time.monotonic(), self.last.get(name)
+        self.last[name] = (now, numbers)
+        if before is None or now - before[0] < 0.2 or len(before[1]) != len(numbers):
+            return None
+        return [max(0, n - b) / (now - before[0]) for n, b in zip(numbers, before[1])]
+
+    def facts(self, procs, cpu):
+        # A program made of many parts (a web browser) counts as one.
+        busy, big = {}, {}
+        for pid, p in procs.items():
+            name = p.label or p.comm
+            busy[name] = busy.get(name, 0) + (cpu.get(pid) or 0)
+            big[name] = big.get(name, 0) + p.rss
+        busy = sorted(((v, k) for k, v in busy.items() if v >= 0.5), reverse=True)
+        big = sorted(((v, k) for k, v in big.items()), reverse=True)
+        found = [self.processor(busy), self.memory(big), *self.disks(), self.disk_work(), self.heat(),
+                 self.fans(), self.graphics(), self.network(), self.battery(), self.running()]
+        found = [f for f in found if f]
+        return [self.verdict(found), *found]
+
+    @staticmethod
+    def verdict(found):
+        wrong = sorted((f for f in found if f.level), key=lambda f: -f.level)
+        if not wrong:
+            return Fact("0", "Overall", "everything is fine")
+        said = "; ".join(f"{f.name.lower()}: {f.words}" for f in wrong[:3])
+        fixes = [f.fix for f in wrong if f.fix]
+        return Fact("0", "Overall", said, " ".join(fixes[:2]).rstrip("."), wrong[0].level,
+                    " ".join(f.text() for f in wrong))
+
+    def processor(self, busy):
+        line = words(os.path.join(self.proc, "stat")).split("\n")[0].split()[1:9]
+        rates = self.rate("cpu", [int(n) for n in line]) if line else None
+        if not rates or not sum(rates):
+            return Fact("1", "Processor", "being measured")
+        percent = 100 * (1 - (rates[3] + rates[4]) / sum(rates))
+        level = BAD if percent >= 90 else WATCH if percent >= 75 else FINE
+        how = "hardly busy" if percent < 15 else "a little busy" if percent < 40 else \
+            "busy" if percent < 75 else "very busy" if percent < 90 else "as busy as it can be"
+        most = f"{busy[0][1]} uses the most" if busy and busy[0][0] >= 2 else ""
+        more = "These use the most: " + ", ".join(f"{n} {round(v)} percent" for v, n in busy[:5]) + "." \
+            if busy else "None of your programs is doing much."
+        rest = percent - sum(v for v, _ in busy)
+        if rest > 10:
+            more += f" The system itself uses {round(rest)} percent."
+        return Fact("1", "Processor", how, f"{round(percent)} percent" + (f". {most}" if most else ""), level, more,
+                    f"{busy[0][1]} is the busiest. If you don't need it, close it." if level and most else "")
+
+    def memory(self, big):
+        have = {}
+        for line in words(os.path.join(self.proc, "meminfo")).splitlines():
+            name, _, rest = line.partition(":")
+            if rest.split():
+                have[name] = int(rest.split()[0]) * 1024
+        total, free = have.get("MemTotal"), have.get("MemAvailable")
+        if not total or free is None:
+            return None
+        part = free / total
+        level = BAD if part < 0.07 else WATCH if part < 0.15 else FINE
+        how = "plenty left" if part > 0.3 else "enough left" if level == FINE else \
+            "getting full" if level == WATCH else "nearly full"
+        more = "These use the most: " + ", ".join(f"{n} {size_text(v)}" for v, n in big[:5]) + "." if big else ""
+        swapped = have.get("SwapTotal", 0) - have.get("SwapFree", 0)
+        if swapped > GB / 4:
+            more += f" {size_text(swapped)} that nothing needed lately was moved out of the way."
+        return Fact("2", "Memory", how, f"{size_text(total - free)} of {size_text(total)} in use" +
+                    (f". {big[0][1]} uses the most, {size_text(big[0][0])}" if big else ""), level, more,
+                    f"Closing {big[0][1]} gives back the most memory." if level and big else "")
+
+    def disks(self):
+        out, seen = [], set()
+        for line in words(os.path.join(self.proc, "self/mounts")).splitlines():
+            device, place, kind = (line.split() + ["", "", ""])[:3]
+            place = place.encode().decode("unicode_escape", "replace") if "\\" in place else place
+            if not device.startswith("/dev/") or device in seen or kind in ("squashfs", "iso9660") \
+                    or place.startswith(("/boot", "/efi", "/nix/", "/sys", "/proc", "/dev")):
+                continue
+            seen.add(device)
+            try:
+                st = os.statvfs(place)
+            except OSError:
+                continue
+            total, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+            if not total:
+                continue
+            level = BAD if free < 2 * GB and free / total < 0.1 else \
+                WATCH if free / total < 0.1 and free < 50 * GB else FINE
+            how = {FINE: "plenty of room" if free / total > 0.25 else "enough room", WATCH: "getting full",
+                   BAD: "nearly full"}[level]
+            name = "Main disk" if place == "/" else "Disk " + (os.path.basename(place) or place)
+            out.append(Fact("3" + place, name, how, f"{size_text(free)} free of {size_text(total)}", level,
+                            f"It is in the folder {place}. Sona Manager, Disk Space, says what takes the room.",
+                            "Sona Manager, Disk Space, can make room." if level and place == "/" else
+                            f"Delete something from {name[5:]}." if level else ""))
+        return out
+
+    def disk_work(self):
+        read = written = 0
+        for line in words(os.path.join(self.proc, "diskstats")).splitlines():
+            f = line.split()
+            # Whole disks only: their parts are counted in them.
+            if len(f) > 9 and os.path.exists(os.path.join(self.sys, "block", f[2], "device")):
+                read, written = read + int(f[5]) * 512, written + int(f[9]) * 512
+        rates = self.rate("disk", [read, written])
+        if rates is None:
+            return None
+        waiting = 0.0
+        for line in words(os.path.join(self.proc, "pressure/io")).splitlines():
+            if line.startswith("some"):
+                waiting = float(line.split("avg10=")[1].split()[0])
+        level = WATCH if waiting >= 40 else FINE
+        quiet = sum(rates) < 1024 ** 2
+        how = "programs have to wait for it" if level else "quiet" if quiet else "working"
+        numbers = "" if quiet else f"Reading {a_second(rates[0])}, writing {a_second(rates[1])}"
+        return Fact("4", "Disk work", how, numbers, level,
+                    f"In the last ten seconds, something was waiting for a disk {round(waiting)} percent of the time.",
+                    "Things are slow because the disk is busy. It often passes by itself." if level else "")
+
+    def sensors(self):
+        base = os.path.join(self.sys, "class/hwmon")
+        try:
+            chips = sorted(os.listdir(base))
+        except OSError:
+            return
+        for chip in chips:
+            folder = os.path.join(base, chip)
+            try:
+                files = sorted(os.listdir(folder))
+            except OSError:
+                continue
+            for name in files:
+                if name.endswith("_input"):
+                    yield words(os.path.join(folder, "name")), os.path.join(folder, name[:-6]), \
+                        number(os.path.join(folder, name))
+
+    def heat(self):
+        hottest, limit, others = None, 100, []
+        for chip, part, value in self.sensors():
+            if "/temp" not in part or not value or not 5000 < value < 125000:
+                continue
+            celsius = value / 1000
+            if chip in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+                if hottest is None or celsius > hottest:
+                    hottest = celsius
+                    crit = (number(part + "_crit") or 0) / 1000
+                    limit = crit if 60 < crit < 120 else 100
+            elif chip in ("nvme", "drivetemp") and part.endswith("temp1"):
+                others.append(("a disk", celsius))
+        if hottest is None:
+            return None
+        level = BAD if hottest >= limit - 5 else WATCH if hottest >= limit - 15 else FINE
+        how = {FINE: "normal" if hottest < 70 else "warm, which is fine", WATCH: "hot", BAD: "too hot"}[level]
+        more = f"The processor slows itself down near {degrees(limit)}."
+        if others:
+            more += " " + ", ".join(f"{n.capitalize()} is at {degrees(c)}" for n, c in others[:3]) + "."
+        return Fact("5", "Heat", how, f"The processor is at {degrees(hottest)}", level, more,
+                    "Check that nothing blocks the air, and that the fans turn." if level else "")
+
+    def fans(self):
+        turning = sorted((v for _c, part, v in self.sensors() if "/fan" in part and v), reverse=True)
+        if not turning:
+            return None
+        count = f"{len(turning)} fan{'' if len(turning) == 1 else 's'} turning"
+        return Fact("6", "Fans", count, f"The fastest makes {turning[0]} turns a minute", FINE,
+                    "Turns a minute: " + ", ".join(map(str, turning)) + ".")
+
+    def graphics(self):
+        percent = celsius = None
+        more = ""
+        cards = os.path.join(self.sys, "class/drm")
+        for card in sorted(os.listdir(cards)) if os.path.isdir(cards) else []:
+            value = number(os.path.join(cards, card, "device/gpu_busy_percent"))
+            if value is not None:
+                percent = max(value, percent or 0)
+        if self.card:
+            percent, celsius, used, total = self.card
+            more = f"Its own memory: {size_text(used)} of {size_text(total)} in use."
+        if percent is None:
+            return None
+        how = "hardly busy" if percent < 15 else "a little busy" if percent < 40 else "busy" if percent < 85 else \
+            "very busy"
+        return Fact("7", "Graphics card", how, f"{percent} percent" +
+                    (f", at {degrees(celsius)}" if celsius else ""), FINE, more)
+
+    def ask_card(self, program="nvidia-smi"):
+        """NVIDIA's own program knows its card. It can take a while, so it
+        is asked in the background, at most every ten seconds."""
+        now = time.monotonic()
+        if self.card_asked and now - self.card_asked < 10:
+            return
+        self.card_asked = now
+
+        def ask():
+            try:
+                out = subprocess.run([program, "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total",
+                                      "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8,
+                                     stdin=subprocess.DEVNULL).stdout.splitlines()[0]
+                a, b, c, d = (int(float(x)) for x in out.split(","))
+                self.card = (a, b, c * 1024 ** 2, d * 1024 ** 2)
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+                self.card = None
+        thread = threading.Thread(target=ask, daemon=True)
+        thread.start()
+        return thread
+
+    def network(self):
+        came = went = 0
+        for line in words(os.path.join(self.proc, "net/dev")).splitlines()[2:]:
+            name, _, rest = line.partition(":")
+            if os.path.exists(os.path.join(self.sys, "class/net", name.strip(), "device")):
+                f = rest.split()
+                came, went = came + int(f[0]), went + int(f[8])
+        rates = self.rate("net", [came, went])
+        if rates is None:
+            return None
+        quiet = sum(rates) < 50 * 1024
+        return Fact("8", "Network", "quiet" if quiet else "in use", "" if quiet else
+                    f"Coming in: {a_second(rates[0])}. Going out: {a_second(rates[1])}", FINE,
+                    f"Since the computer was started, {size_text(came)} came in and {size_text(went)} went out.")
+
+    def battery(self):
+        base = os.path.join(self.sys, "class/power_supply")
+        for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            folder = os.path.join(base, name)
+            # A wireless mouse or headset has a battery too: that is not this one.
+            if words(os.path.join(folder, "type")) != "Battery" or words(os.path.join(folder, "scope")) == "Device":
+                continue
+            percent, state = number(os.path.join(folder, "capacity")), words(os.path.join(folder, "status"))
+            if percent is None:
+                continue
+            running_out = state == "Discharging"
+            level = FINE if not running_out or percent > 15 else WATCH if percent > 7 else BAD
+            how = {"Charging": "charging", "Full": "full", "Discharging": "in use"}.get(state, "plugged in")
+            return Fact("9", "Battery", how if level == FINE else "nearly empty", f"{percent} percent", level, "",
+                        "Plug it in." if level else "")
+        return None
+
+    def running(self):
+        try:
+            seconds = float(words(os.path.join(self.proc, "uptime")).split()[0])
+        except (ValueError, IndexError):
+            return None
+        return Fact("a", "On for", how_long(seconds), "", FINE, "That is since it was last started.")
+
+
+def computer_text():
+    """sona-task-manager --text: what the This computer tab says."""
+    computer, usage = Computer(), Usage()
+    thread = computer.ask_card()
+    procs = read_procs()
+    computer.facts(procs, usage.update(procs))
+    time.sleep(1.5)
+    if thread:
+        thread.join(4)
+    procs = read_procs()
+    return "\n".join(f.text() for f in computer.facts(procs, usage.update(procs)))
 
 
 # ---------- program names, from the menu ----------
@@ -724,7 +1082,7 @@ def window_app():
     GLib.set_prgname("sona-task-manager")
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gtk, Gdk, GObject
+    from gi.repository import Gtk, Gdk, Gio, GObject
 
     can_announce = False
     try:
@@ -756,6 +1114,10 @@ def window_app():
             self.rows = {}
             self.empty = None
             self.shown = None
+
+        def place(self, item):
+            """Programs by name; the computer's lines in their own order."""
+            return (item.key,) if isinstance(item, Fact) else (item.name.lower(), item.key)
 
         @staticmethod
         def order(a, b):
@@ -797,11 +1159,11 @@ def window_app():
                 row = self.rows.get(item.key)
                 if row is None:
                     row = self.rows[item.key] = self.make_row(item.key, "")
-                    row.sort = (item.name.lower(), item.key)
+                    row.sort = self.place(item)
                     self.box.add(row)
                     row.show_all()
                     added = True
-                sort = (item.name.lower(), item.key)
+                sort = self.place(item)
                 if row.sort != sort:
                     row.sort = sort
                     added = True
@@ -860,6 +1222,7 @@ def window_app():
             self.xw = open_windows()
             self.menu = read_menu_names()
             self.usage = Usage()
+            self.computer = Computer()
             self.procs = {}
             self.ending = {}     # key -> (when, "close" or "stop")
             self.timer = 0
@@ -876,16 +1239,19 @@ def window_app():
 
             self.programs = Lines("Open programs", "No programs with a window are open.")
             self.background = Lines("Background programs", "No other programs are running.")
+            self.machine = Lines("This computer", "Nothing can be read here.")
+            self.lists = (self.programs, self.background, self.machine)
             self.book = Gtk.Notebook()
             for lines, label in ((self.programs, "_Programs"),
-                                 (self.background, "_Background programs")):
+                                 (self.background, "_Background programs"),
+                                 (self.machine, "_This computer")):
                 sw = Gtk.ScrolledWindow()
                 sw.set_min_content_height(220)
                 sw.add(lines.box)
-                # A tab's underlined letter (Alt+P, Alt+B) goes to it.
+                # A tab's underlined letter (Alt+P, Alt+B, Alt+T) goes to it.
                 self.book.append_page(sw, Gtk.Label.new_with_mnemonic(label))
                 lines.box.connect("key-press-event", self.on_list_key)
-                lines.box.connect("row-activated", lambda lb, row: self.switch_to())
+                lines.box.connect("row-activated", lambda lb, row: self.entered())
                 lines.box.connect("row-selected", self.on_selected)
             self.book.connect("switch-page", self.on_page)
             box.pack_start(self.book, True, True, 0)
@@ -904,7 +1270,13 @@ def window_app():
             self.force_button.connect("clicked", lambda w: self.force_close())
             self.close_button = Gtk.Button.new_with_mnemonic("_Close")
             self.close_button.connect("clicked", lambda w: self.close())
-            for b in (self.switch_button, self.end_button, self.force_button, self.close_button):
+            # On the This computer tab these two take the places of the three.
+            self.more_button = Gtk.Button.new_with_mnemonic("_More about this")
+            self.more_button.connect("clicked", lambda w: self.say_more())
+            self.copy_button = Gtk.Button.new_with_mnemonic("C_opy all")
+            self.copy_button.connect("clicked", lambda w: self.copy_all())
+            for b in (self.switch_button, self.end_button, self.force_button, self.more_button,
+                      self.copy_button, self.close_button):
                 bar.pack_start(b, True, True, 0)
             box.pack_start(bar, False, False, 0)
             self.end_button.get_accessible().set_description(
@@ -914,6 +1286,12 @@ def window_app():
                 "Shift+Delete does the same.")
             self.switch_button.get_accessible().set_description(
                 "Goes to the selected program's window. Enter does the same.")
+
+            self.more_button.get_accessible().set_description(
+                "Says more about the line you are on. Enter does the same.")
+            self.copy_button.get_accessible().set_description(
+                "Copies every line, to paste in a message. Control+C does the same.")
+            self.note = note
 
             self.connect("key-press-event", self.on_key)
             self.connect("destroy", self.on_destroy)
@@ -925,6 +1303,7 @@ def window_app():
             self.came_from = self.xw.active() if self.xw is not None else 0
             self.refresh()
             self.show_all()
+            self.dress(0)
             self.timer = GLib.timeout_add(REFRESH_MS, self.tick)
             if self.xw is None:
                 self.say("Windows can't be read here, so every program is in the "
@@ -938,7 +1317,7 @@ def window_app():
                 GLib.source_remove(self.watch)
                 self.watch = 0
 
-        def front(self):
+        def front(self, page=None):
             stamp = Gdk.CURRENT_TIME
             own = None
             try:
@@ -954,7 +1333,9 @@ def window_app():
                     self.came_from = active
             self.present_with_time(stamp)
             self.refresh()
-            if self.came_from and self.programs.select_window(self.came_from):
+            if page is not None:
+                self.book.set_current_page(page)
+            elif self.came_from and self.programs.select_window(self.came_from):
                 self.book.set_current_page(0)
             self.came_from = 0
             self.current().focus()
@@ -995,14 +1376,32 @@ def window_app():
                 log("programs: " + " | ".join(self.programs.shown))
             if self.background.update(background):
                 log("background: " + " | ".join(self.background.shown))
+            if self.book.get_current_page() == 2:
+                self.computer.ask_card()
+            if self.machine.update(self.computer.facts(self.procs, cpu)):
+                log("computer: " + " | ".join(self.machine.shown))
             self.on_selected()
             return False
 
         def current(self):
-            return self.background if self.book.get_current_page() == 1 else self.programs
+            return self.lists[max(0, self.book.get_current_page())]
+
+        def dress(self, number):
+            """The buttons and the note that go with a tab."""
+            machine = number == 2
+            for b in (self.switch_button, self.end_button, self.force_button):
+                b.set_visible(not machine)
+            for b in (self.more_button, self.copy_button):
+                b.set_visible(machine)
+            self.note.set_text(
+                "Enter says more about a line. F5 says it again, as it is now. Control+C copies "
+                "every line. Escape closes the Task Manager." if machine else
+                "Delete ends the selected program. Shift+Delete force closes it. Enter switches "
+                "to it. Escape closes the Task Manager.")
 
         def on_page(self, _book, _page, number):
-            lines = self.background if number == 1 else self.programs
+            lines = self.lists[number]
+            self.dress(number)
             GLib.idle_add(lambda: (lines.focus(), self.on_selected(), False)[-1])
 
         def on_selected(self, *_):
@@ -1018,8 +1417,40 @@ def window_app():
                 return True
             return False
 
+        def entered(self):
+            if self.current() is self.machine:
+                self.say_more()
+            else:
+                self.switch_to()
+
+        def say_more(self):
+            item = self.machine.selected()
+            if item is not None:
+                self.say(item.more or item.text())
+
+        def copy_all(self):
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(
+                "\n".join(row.item.text() for row in self.machine.box.get_children() if row.item), -1)
+            self.say("Copied. Control+V pastes it, in a message for example.")
+
+        def say_again(self):
+            """F5: the line you are on, as it is now."""
+            self.refresh()
+            row = self.current().box.get_selected_row()
+            if row is not None:
+                self.current().set_text(row, row.item, force=True)
+                self.say(row.label.get_text())
+
         def on_list_key(self, _w, e):
             name = Gdk.keyval_name(e.keyval)
+            if name == "F5":
+                self.say_again()
+                return True
+            if self.current() is self.machine:
+                if name.lower() == "c" and e.state & Gdk.ModifierType.CONTROL_MASK:
+                    self.copy_all()
+                    return True
+                return False
             if name in ("Delete", "KP_Delete"):
                 if e.state & Gdk.ModifierType.SHIFT_MASK:
                     self.force_close()
@@ -1181,12 +1612,24 @@ def window_app():
         def __init__(self):
             super().__init__(application_id=APP_ID)
             self.win = None
+            self.start_on = None      # the tab to open on the first time
+
+        def do_startup(self):
+            Gtk.Application.do_startup(self)
+            # sona-task-manager computer, also when it is open already.
+            action = Gio.SimpleAction.new("computer", None)
+            action.connect("activate", lambda *_: self.show_window(2))
+            self.add_action(action)
 
         def do_activate(self):
+            self.show_window(self.start_on)
+            self.start_on = None
+
+        def show_window(self, page=None):
             if self.win is None:
                 self.win = Window(self)
                 self.win.connect("destroy", lambda w: setattr(self, "win", None))
-            self.win.front()
+            self.win.front(page)
 
     return App()
 
@@ -1195,6 +1638,17 @@ def main():
     args = sys.argv[1:]
     if args in ([], ["show"]):
         return window_app().run([])
+    if args == ["computer"]:
+        app = window_app()
+        app.register(None)
+        if app.get_is_remote():
+            app.activate_action("computer", None)
+            return 0
+        app.start_on = 2
+        return app.run([])
+    if args == ["--text"]:
+        print(computer_text())
+        return 0
     print(__doc__)
     return 0 if args in (["--help"], ["-h"], ["help"]) else 2
 

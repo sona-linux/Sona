@@ -212,7 +212,10 @@ in
       # chosen in Add a cloud account or Change the selected account; "/"
       # is the whole other computer. "-": no file, start at the top.
       EnvironmentFile = "-%h/.config/sona/cloud/%i.env";
-      ExecStart = "${pkgs.rclone}/bin/rclone mount %i:\${SONA_CLOUD_FOLDER} %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m";
+      # Bounded waits, so a service that stops answering (OneDrive
+      # throttling, say) gives an error instead of leaving every program
+      # that looks in the folder waiting for ever.
+      ExecStart = "${pkgs.rclone}/bin/rclone mount %i:\${SONA_CLOUD_FOLDER} %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m --contimeout 15s --timeout 60s --low-level-retries 3";
       ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
       ExecStopPost = "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i";
       Restart = "on-failure";

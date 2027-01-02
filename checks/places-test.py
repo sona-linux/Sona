@@ -6,10 +6,10 @@
 # FOLDER is the Sona folder (this one if left out). It needs only Python:
 # no window is opened, no drive is looked at (drives are tried in the
 # desktop keys test, in a virtual machine), and only a scratch folder is
-# read. It proves the order and the names, that every place opens in Caja
-# without Caja's own Desktop, that folders that aren't there are left out,
+# read. It proves the order and the names, that every place opens in Sona Files,
+# that folders that aren't there are left out,
 # that the person's bookmarks are listed with their own names and not
-# twice, and that Connect to Server is Caja's window for it.
+# twice, and that Connect to Server is Sona Files' window for it.
 
 import atexit
 import importlib.machinery
@@ -28,6 +28,7 @@ loader = importlib.machinery.SourceFileLoader("sona_menu", os.path.join(ROOT, "s
 spec = importlib.util.spec_from_loader("sona_menu", loader)
 menu = importlib.util.module_from_spec(spec)
 loader.exec_module(menu)
+menu.files_program = lambda: True       # Sona Files, whatever this computer has chosen
 
 count = 0
 failures = []
@@ -59,18 +60,17 @@ got = menu.places(home, with_drives=False)
 names = [p[0] if p else "-" for p in got]
 check("the order and names", names,
       ["Home Folder", "Desktop", "Documents", "Downloads", "Music", "Pictures",
-       "Projects", "Work server", "-", "Computer", "-", "Network", "Connect to Server"])
+       "Projects", "Work server", "-", "Computer", "-", "Connect to Server"])
 by = {p[0]: p[1] for p in got if p}
-check("Home opens in Caja, without its Desktop", by["Home Folder"], ["caja", "--no-desktop", home])
+check("Home opens in Sona Files", by["Home Folder"], ["sona-files", home])
 check("Pictures is where xdg-user-dirs says", by["Pictures"],
-      ["caja", "--no-desktop", os.path.join(home, "Bilder")])
+      ["sona-files", os.path.join(home, "Bilder")])
 check("Videos set to the home folder is left out", "Videos" in by, False)
-check("a bookmark opens its address", by["Work server"], ["caja", "--no-desktop", "sftp://example.org/srv"])
-check("a bookmark without a name is named by its folder", by["Projects"][2], f"file://{home}/Projects")
-check("Computer", by["Computer"], ["caja", "--no-desktop", "computer:///"])
-check("Network", by["Network"], ["caja", "--no-desktop", "network:///"])
-check("Connect to Server is Caja's window", by["Connect to Server"], ["caja-connect-server"])
-check("every place opens in Caja", all(a[0] in ("caja", "caja-connect-server") for a in by.values()), True)
+check("a bookmark opens its address", by["Work server"], ["sona-files", "sftp://example.org/srv"])
+check("a bookmark without a name is named by its folder", by["Projects"][1], f"file://{home}/Projects")
+check("Computer", by["Computer"], ["sona-files", "computer:///"])
+check("Connect to Server is Sona Files' window", by["Connect to Server"], ["sona-files", "network:///"])
+check("every place opens in Sona Files", {a[0] for a in by.values()}, {"sona-files"})
 
 # The classic menu as text has Places, and no "Files" any more.
 import io  # noqa: E402
@@ -82,5 +82,11 @@ check("Files is gone (Places has Home Folder)", "Files" in text, False)
 
 for f in failures:
     print("FAIL:", f)
+
+# Another file manager that the person chose opens them instead.
+menu.files_program = lambda: False
+assert menu.open_place("/home/me/Music") == ["gio", "open", "/home/me/Music"]
+print("ok   places open in the file manager that is chosen")
+
 print(f"places-test: {count - len(failures)} of {count} passed")
 sys.exit(1 if failures else 0)

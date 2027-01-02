@@ -23,7 +23,8 @@
 #                   agent)   (sona-tools/sona-password)
 #   sona-menu       the Sona Main Menu, on a tap of the Super key, with
 #                   Programs, Settings and Places
-#   Caja            the file manager (MATE's; File, Connect to Server)
+#   sona-files      Sona Files, the file manager: any folder as the same plain
+#                   list (sona-tools/sona-desktop)
 #
 # There is no panel. What the panel showed is said by keys instead: the
 # time (Control+Alt+K), notifications (Super+N), the menu (the Super key),
@@ -32,7 +33,7 @@
 # History: Sona ran inside MATE until December 5, 2026, then on this
 # desktop (with Thunar and Xed), and on MATE again from December 18. On
 # December 19 Chase brought this desktop back ("just felt like a better
-# project"), with Caja as its file manager instead of Thunar, and MATE's
+# project"), with Caja as its file manager until January 1, 2027, and MATE's
 # programs, which MATE brings anyway: Pluma for text, Atril for PDFs, Eye
 # of MATE for pictures, Engrampa for archives, MATE Terminal, and GNOME's
 # calculator.
@@ -44,10 +45,9 @@
 # (the MATE part of this file, below). The login screen's list of sessions
 # has "Sona desktop" and "MATE".
 #
-# Caja draws a Desktop of its own (a field of icons) only in MATE: it does
-# that only when the desktop is MATE, and on the Sona desktop the Desktop
-# is sona-desktop's plain list. Every folder opened from Sona says
-# "--no-desktop" as well.
+# Caja, MATE's file manager, is gone since January 1, 2027, in MATE too:
+# Sona Files took its place, and MATE's desktop is Sona's Desktop, the
+# plain list (sona-tools/sona-desktop-mate.desktop).
 #
 # Sona Kids accounts (kids.nix) get Sona's own locked session (sona-session)
 # with MATE's window manager, Marco, and a locked settings profile.
@@ -172,7 +172,7 @@ let
   # The desktops chosen in Sona Manager (desktops.nix).
   desks = config.sona.desktops;
   # The Sona desktop or MATE: what the "sona" login session starts, and
-  # what needs MATE's programs (Caja, Pluma, Marco and the rest).
+  # what needs MATE's programs (Pluma, Marco and the rest).
   xDesktop = desks.sona || desks.mate || desks.lindeck;
 
   # MATE's programs the Sona desktop uses when MATE itself was not chosen:
@@ -188,12 +188,9 @@ let
     mate-control-center         # windows Sona Manager opens
     mate-themes
     mate-icon-theme
-    mate-system-monitor
     mate-utils
     mate-media
     atril
-    caja-extensions
-    (caja-with-extensions.override { extensions = [ ]; })
     engrampa
     # What the Desktop's menu does with a file (sona-desktop, fitting): the
     # text of a PDF, the sound of a film, the words in a picture (English
@@ -323,6 +320,12 @@ let
         sona-switch desktop
     ctrl + alt + d
         sona-switch desktop
+
+    # Super+E: Sona Files, on your home folder, as Windows+E does there.
+    # Whichever file manager is chosen, this key is for Sona Files;
+    # Control+Shift+Alt+H (below) opens the chosen one.
+    super + e
+        sona-files
 
     # Super+H: hide (minimize) the window you are in, as on Windows.
     # Alt+F9 does the same (the window manager's own key).
@@ -521,6 +524,8 @@ let
     { key = "<Mod4><Alt>m"; run = "sona-magnifier --toggle"; when = on "magnifier"; }
     # Control+Shift+Escape: the Task Manager, as on Windows.
     { key = "<Primary><Shift>Escape"; run = "sona-task-manager"; when = true; }
+    # Super+E: Sona Files, as Windows+E on Windows.
+    { key = "<Mod4>e"; run = "sona-files"; when = true; }
   ];
   numbered = lib.imap1 (n: c: c // { inherit n; }) commands;
 
@@ -600,10 +605,10 @@ let
     "org/mate/desktop/peripherals/keyboard" = {
       numlock-state = "off";
     };
-    # The file manager shows a folder as a list, one file on a line, which
-    # a screen reader reads best.
-    "org/mate/caja/preferences" = {
-      default-folder-viewer = "list-view";
+    # MATE's desktop is Sona's Desktop, the plain list, as Caja, which drew
+    # it, is no longer there (sona-desktop-mate.desktop, below).
+    "org/mate/desktop/session/required-components" = {
+      filemanager = "sona-desktop-mate";
     };
   };
 
@@ -727,7 +732,7 @@ in
 
   (lib.mkIf xDesktop {
     # MATE, when it was chosen (Sona Manager, Desktops), and then where
-    # Caja, the file manager, and the programs come from. Its own entry
+    # the programs come from. Its own entry
     # ("MATE") is in the login screen's list too; "Sona desktop" is the
     # one started, and starts MATE for whoever chose it.
     services.xserver.desktopManager.mate.enable = desks.mate;
@@ -735,8 +740,21 @@ in
     services.displayManager.defaultSession = "sona";
 
     # MATE's calculator is left out: Sona's is GNOME's (Calculator in Sona
-    # Manager's list of programs, which Sona Kids' tiles use too).
-    environment.mate.excludePackages = [ pkgs.mate-calc ];
+    # Manager's list of programs, which Sona Kids' tiles use too). System
+    # Monitor is Sona's Task Manager, on its This computer tab. And Caja is
+    # left out: Sona Files is the file manager.
+    environment.mate.excludePackages = with pkgs; [
+      mate-calc mate-system-monitor caja-with-extensions caja-extensions
+    ];
+
+    # "Show in folder" in a web browser or another program asks for this
+    # name on the session's bus, which starts Sona Files when it isn't
+    # running (sona-desktop, show_in_folder).
+    services.dbus.packages = [ (pkgs.writeTextDir "share/dbus-1/services/org.freedesktop.FileManager1.service" ''
+      [D-BUS Service]
+      Name=org.freedesktop.FileManager1
+      Exec=/run/current-system/sw/bin/sona-files --gapplication-service
+    '') ];
 
     # A program that is removed takes its key with it. (The list above
     # loses its common indentation: each key starts its line, and what it
@@ -760,14 +778,12 @@ in
         (lib.optionals (off "dictation") [ "alt + shift + d\n    sona-dictate\n" ]
           ++ lib.optionals (off "talking-clock") [ "ctrl + alt + k\n    sona-clock now\n" ]
           ++ lib.optionals (off "calculator") [ "XF86Calculator\n    gnome-calculator\n" ]
-          ++ lib.optionals (off "system-tray") [ "super + b\n    sona-tray\n" ]
           ++ lib.optionals (off "orca") [ "ctrl + alt + o\n    sona-reader orca\n" ]
           ++ lib.optionals (off "cthulhu") [ "ctrl + alt + c\n    sona-reader cthulhu\n" ]
           ++ lib.optionals (off "magnifier") magnifierKeys)
         (lib.optionals (off "dictation") [ "" ]
           ++ lib.optionals (off "talking-clock") [ "" ]
           ++ lib.optionals (off "calculator") [ "" ]
-          ++ lib.optionals (off "system-tray") [ "" ]
           ++ lib.optionals (off "orca") [ "" ]
           ++ lib.optionals (off "cthulhu") [ "" ]
           ++ lib.optionals (off "magnifier") (map (_: "") magnifierKeys))
@@ -777,9 +793,9 @@ in
   (lib.mkIf desks.mate {
     # ===== MATE, the second choice =====
     # Sona's keys and other defaults in MATE (above), in the settings every
-    # account starts with. The Sona desktop doesn't read them, except
-    # Caja's list view, which is the file manager's own setting. They are only defaults: what a person sets for
-    # themselves wins, and stays through updates.
+    # account starts with. The Sona desktop doesn't read them.
+    # They are only defaults: what a person sets for themselves wins, and
+    # stays through updates.
     programs.dconf.profiles.user.databases = [
       { settings = keyDefaults // otherDefaults; }
     ];
@@ -810,23 +826,14 @@ in
     };
 
     # In MATE, started at log in: the tap of the Super key that opens the
-    # main menu, the notices for USB drives, and the guard that brings
-    # the accessibility bus back if it goes. (Sona Kids' session starts
+    # main menu, and the guard that brings the accessibility bus back if it
+    # goes. (USB drives are made ready and said by the Desktop.) (Sona Kids' session starts
     # what it needs itself.)
     environment.etc."xdg/autostart/sona-mate-menu-key.desktop".text = ''
       [Desktop Entry]
       Type=Application
       Name=Super key opens the menu
       Exec=sona-super-tap --mate-menu
-      OnlyShowIn=MATE;
-      NoDisplay=true
-      X-MATE-AutoRestart=true
-    '';
-    environment.etc."xdg/autostart/sona-drives.desktop".text = ''
-      [Desktop Entry]
-      Type=Application
-      Name=USB drives said aloud
-      Exec=sona-desktop drives
       OnlyShowIn=MATE;
       NoDisplay=true
       X-MATE-AutoRestart=true
@@ -921,8 +928,8 @@ in
       # Mouse pointers in black, white and amber, easy to see for low vision
       # (Sona Manager, Display, Look, Pointer).
       bibata-cursors
-      # The programs (Pluma, Atril, Eye of MATE, Engrampa, MATE Terminal and
-      # Caja) come with MATE, or mateParts above.
+      # The programs (Pluma, Atril, Eye of MATE, Engrampa and MATE Terminal)
+      # come with MATE, or mateParts above.
     ]) ++ lib.optional config.sona.programs.calculator.enable pkgs.gnome-calculator;
   }
 

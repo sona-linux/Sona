@@ -37,7 +37,7 @@ STARTED = os.path.join(WORK, "started")
 
 # The Applications key of a PC keyboard, by its number: asked for "Menu",
 # xdotool could press Shift+F10 instead, which gives the same symbol here.
-KEYS = (("Shift+F10", "shift+F10"), ("the Applications key", "135"))
+KEYS = (("Shift+F10", "shift+F10"), ("the Applications key", "135"), ("Shift+Enter", "shift+Return"))
 
 spd_say = os.path.join(BIN, "spd-say")
 with open(spd_say, "w") as f:

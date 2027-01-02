@@ -6,7 +6,7 @@
 # login session and its settings defaults with it at the rebuild.
 #
 #   sona   the Sona desktop (sona-desktop.nix): the Sona Main Menu, no
-#          panel, Alt+Tab read aloud, Caja for files
+#          panel, Alt+Tab read aloud, Sona Files for files
 #   mate   MATE, with its panel, menu and Desktop icons
 #   kde    KDE Plasma, on Wayland. Plasma 6.8 has no X11 session any
 #          more, so Linda takes its keys there through linda-keyd, its

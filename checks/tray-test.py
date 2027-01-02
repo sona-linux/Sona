@@ -301,6 +301,28 @@ check("the Talking Clock's setting is followed when there is none", m.read_clock
 for kind in m.STATUS_ORDER:
     check(f"{kind} is complete", (kind in m.SETTINGS, kind in m.STATUS_TITLES), (True, True))
 
+# ----- Who is offered a tray: it is a part of the desktop, but a person's -----
+# switch counts, and so does having uninstalled it while it was a program.
+import json  # noqa: E402
+os.makedirs(os.path.dirname(m.CONFIG), exist_ok=True)
+for switch, removed, want in ((None, [], True), (None, ["system-tray"], False), (None, ["wine"], True),
+                              (False, [], False), (True, ["system-tray"], True), ("broken", [], True),
+                              ("broken", ["sona-tray"], False), (None, None, True)):
+    if os.path.exists(m.CONFIG):
+        os.unlink(m.CONFIG)
+    if switch == "broken":
+        with open(m.CONFIG, "w") as f:
+            f.write("{")
+    elif switch is not None:
+        m.set_tray_wanted(switch)
+    m.PROGRAMS = os.path.join(HOME, "programs.json")
+    if removed is None:
+        os.unlink(m.PROGRAMS)
+    else:
+        with open(m.PROGRAMS, "w") as f:
+            json.dump({"removed": removed, "programs": []}, f)
+    check(f"switch {switch}, uninstalled {removed}", m.tray_wanted(), want)
+
 if failures:
     print("\n".join(failures))
     sys.exit(f"tray test: {len(failures)} of {count} checks failed")

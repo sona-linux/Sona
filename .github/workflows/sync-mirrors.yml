@@ -1,43 +1,44 @@
 # Sync mirrors: brings Sona's copies of other people's work in
 # github.com/sona-linux up to date from the originals (tools/mirrors.conf,
 # tools/sync-mirrors.sh: fast-forwards only, new tags, new release files;
-# never a force-push, never a deletion).
+# never a force-push, never a deletion). Twice a day, before and after the
+# daily version refresh. It can also be run by hand (Actions page, "Run
+# workflow", or: gh workflow run sync-mirrors.yml).
 #
-# A timer on Chase's computer does this twice a day (sona-mirror-sync.timer,
-# since December 23, 2026), so nothing waits for this job. It is here for
-# the day that computer can't do it, and is SWITCHED OFF until then: the
-# token GitHub gives every job can only write to the Sona repository itself,
-# not to the mirrors, so it needs a token of its own. With one, it runs by
-# hand (Actions page, "Run workflow", or: gh workflow run sync-mirrors.yml)
-# and, with the schedule below, every day.
+# Until December 28, 2026 a timer on Chase's computer did this, and nothing
+# got newer while that computer was off.
 #
-# What Chase makes, once (no helper makes tokens):
-#   Either a fine-grained personal access token:
-#     github.com/settings/personal-access-tokens/new
+# The token GitHub gives every job can only write to the Sona repository
+# itself, not to the mirrors, so this needs one of its own, in the repository
+# secret SONA_MIRROR_TOKEN. Chase makes it (no helper makes tokens), and a
+# new one before it runs out, at most a year later:
+#   A fine-grained personal access token, at
+#   github.com/settings/personal-access-tokens/new
 #     - Resource owner: sona-linux
-#     - Repository access: "Only select repositories": linda,
-#       retro-tts-pack, flake-utils, nix-systems, cthulhu, fenrir,
-#       dectalk, dtpc1, windows-xp-theme, windows-xp-icons, cmudict,
+#     - Repository access: "Only select repositories":
+#       linda, retro-tts-pack, flake-utils, nix-systems, cthulhu, fenrir,
+#       dectalk, dtpc1, pockettts-linda, windows-xp-theme, windows-xp-icons,
+#       cmudict, lindeck-os, berry-burst-radio, sona-fan, Klattara,
+#       Reloq-C, nfl-football-4-audio-game,
 #       brailleblaster-releases, rsgames-client-releases,
-#       steam-audio-releases, freight-fate-releases, codex-releases,
-#       brave-releases (and each new mirror, added to the token later)
-#     - Repository permissions: Contents "Read and write" (Metadata
-#       "Read-only" comes with it). Nothing else.
-#     - An expiry date he is happy to renew (at most a year).
-#     The organization must allow fine-grained tokens (sona-linux,
-#     Settings, Personal access tokens) and, if it asks, approve this one.
-#   Or a GitHub App owned by sona-linux, installed on the same
-#   repositories, with Contents "Read and write" only; then this job gets
-#   its token with actions/create-github-app-token.
-#   Then, in github.com/sona-linux/Sona, Settings, Secrets and variables,
-#   Actions, a repository secret named SONA_MIRROR_TOKEN holding the token.
-#   Last, add the schedule below (remove the # before the two lines).
+#       steam-audio-releases, codex-releases, brave-releases,
+#       freight-fate-releases, winspeech-c89, provoice-c89, cybertalk-c89,
+#       acuvoice-c89, sbtalker-c89, softvoice-c89, keynote-gold-c89,
+#       infovox-230-reborn, prose2000_reborn, mitalk_reborn, OpenOrpheus,
+#       infovox330sapi5 (and each new mirror, added to the token later)
+#     - Repository permissions: Contents "Read and write", and Workflows
+#       "Read and write" (Metadata "Read-only" comes with them). Without
+#       Workflows, GitHub refuses a push that changes a file in
+#       .github/workflows, and Linda and some others have such files.
+#   Then: gh secret set SONA_MIRROR_TOKEN -R sona-linux/Sona
+# When it has run out, this job fails and GitHub sends mail about it.
 name: Sync mirrors
 
 on:
   workflow_dispatch:
-  # schedule:
-  #   - cron: "0 10 * * *"   # every day, 10:00 UTC, before the version refresh (12:00)
+  schedule:
+    - cron: "10 10 * * *"   # every day, 10:10 UTC, before the version refresh (12:00)
+    - cron: "10 18 * * *"   # and 18:10 UTC, after it
 
 permissions:
   contents: read

@@ -60,7 +60,8 @@ WAY_NAMES = {way: name for way, name, _ in WAYS}
 # What sona-cloud@ gives rclone (home.nix), and what each way adds to it.
 # Keeping more stops before the disk is full: rclone lets go of the files
 # used longest ago while less than 10 GB is free.
-EVERY_WAY = ["--vfs-cache-mode", "full", "--dir-cache-time", "24h", "--poll-interval", "1m"]
+EVERY_WAY = ["--vfs-cache-mode", "full", "--dir-cache-time", "24h", "--poll-interval", "1m",
+             "--contimeout", "15s", "--timeout", "60s", "--low-level-retries", "3"]
 WAY_FLAGS = {
     "needed": [],
     "keep": ["--vfs-cache-max-age", "2160h", "--vfs-cache-min-free-space", "10G"],

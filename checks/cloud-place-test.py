@@ -402,7 +402,8 @@ check(old == [
     '];',
     'EnvironmentFile = "-%h/.config/sona/cloud/%i.env";',
     'ExecStart = "${pkgs.rclone}/bin/rclone mount %i:\\${SONA_CLOUD_FOLDER} %h/Cloud/%i '
-    '--vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m";',
+    '--vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m '
+    '--contimeout 15s --timeout 60s --low-level-retries 3";',
     'ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";',
     'ExecStopPost = "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i";',
     'Restart = "on-failure";',
@@ -482,7 +483,8 @@ check(c.index(["systemctl", "--user", "stop", "sona-cloud@box.service"])
       "the old one was closed first")
 e = fails(change, place=where + "/deeper")
 check(e and "itself shows up in" in e, "a folder inside its own is refused", e)
-BASE = ["--vfs-cache-mode", "full", "--dir-cache-time", "24h", "--poll-interval", "1m"]
+BASE = ["--vfs-cache-mode", "full", "--dir-cache-time", "24h", "--poll-interval", "1m",
+        "--contimeout", "15s", "--timeout", "60s", "--low-level-retries", "3"]
 # (systemd reads the start folder for the service; its stand-in doesn't.)
 check(rclone_mounts() == [["rclone", "mount", "box:", where, *BASE, "--devname", "box:"]],
       "open when needed: the same options as always", rclone_mounts())

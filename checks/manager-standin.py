@@ -30,6 +30,8 @@ elif name == "sona-sound" and args[:1] in (["follow"], ["ask"]):
 elif name == "sona-tray" and args in (["on"], ["off"]):
     print("Programs are offered the system tray." if args == ["on"] else
           "Programs are no longer offered the system tray.")
+elif name == "sona-desktop" and args in (["start-button", "on"], ["start-button", "off"]):
+    print("The Start button is shown." if args[1] == "on" else "The Start button is gone.")
 elif name == "sona-wifi" and args[:1] == ["check"]:
     print("No Wi-Fi drops from 6 GHz in the last hour.")
 elif name == "rclone":

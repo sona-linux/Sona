@@ -401,6 +401,28 @@ try:
           repr(lines("status:")[n:]))
     check("the sleeper has ended", wait(lambda: sleeper.poll() is not None))
 
+    # This computer.
+    keys("alt+t")
+    check("Alt+T: the This computer tab, on its first line", wait(lambda: "overall:" in last("selected:").lower()),
+          last("selected:"))
+    check("it says the processor, the memory and how long it is on",
+          wait(lambda: all(w in last("computer:") for w in ("Processor: ", "Memory: ", "On for: "))), last("computer:"))
+    keys("Down", "Down")
+    check("Down Arrow goes to the memory", wait(lambda: "Memory: " in last("selected:")), last("selected:"))
+    n = len(lines("status:"))
+    keys("Return")
+    check("Enter says which programs use the most", status_since(n, "These use the most"), repr(lines("status:")[n:]))
+    n = len(lines("status:"))
+    keys("F5")
+    check("F5 says the line again", status_since(n, "Memory: "), repr(lines("status:")[n:]))
+    n = len(lines("status:"))
+    keys("ctrl+c")
+    check("Control+C copies all", status_since(n, "Copied"), repr(lines("status:")[n:]))
+    n = len(lines("status:"))
+    keys("Delete")
+    time.sleep(0.5)
+    check("Delete ends nothing there", len(lines("status:")) == n, repr(lines("status:")[n:]))
+
     keys("Escape")
     check("Escape closes the Task Manager", wait(lambda: window.poll() is not None))
 finally:

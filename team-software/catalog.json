@@ -48,8 +48,8 @@
       "sona-telegram"
     ],
     "repo": "sona-linux/sona-telegram",
-    "rev": "e956572c396707705808f81bfa848f5924068659",
-    "hash": "sha256-v1DpQ+Zm5VHsjNbxAU7gs/zKEtZSe8TxunsnbmHaoyI=",
+    "rev": "44d12a658ee30e018d2c41e03670c4cc24b96081",
+    "hash": "sha256-dEoEk3I5WJu6ZeyKiB6MxxetUeMcw/EdKkwdhWhPL4M=",
     "with": "Sona Telegram and its login entry go. Your Telegram login and chats stay in ~/.local/share/sona-telegram."
   },
   "vmctl": {
@@ -130,10 +130,10 @@
     "name": "BlindRadio",
     "about": "an internet radio player for screen readers, with station directories, live radio receivers around the world, recording and rewind",
     "by": "serrebi",
-    "version": "0.3.46",
+    "version": "0.3.50",
     "repo": "serrebidev/blindradio",
-    "rev": "54e33ce94efa22d3a45dcd1c07b2ec88ee4692b6",
-    "hash": "sha256-ksWWZqj2m13SbPhWwxQbD62MJqgXryIvHEJigtibME0=",
+    "rev": "c0e72836bb92a3c2f49aa1fdf3c4a418cb9511a9",
+    "hash": "sha256-dd61U6dyiibp1GPkmjmB3Z+KeqYjuhFKgGDBLU3IUQg=",
     "commands": [
       "blindradio"
     ]
@@ -142,13 +142,25 @@
     "name": "Fenrir Voice",
     "about": "changes the voice of Fenrir, the screen reader of the text consoles: choose a synthesizer, a language and a voice, hear it, and Fenrir speaks with it at once and keeps it",
     "by": "Josh Kennedy",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "repo": "joshknnd1982/fenrir-voice",
-    "rev": "0b9f2d1e9d932fc647f437bd4034fa5bbe8db663",
-    "hash": "sha256-QoFob7GQkKywaMosDYwWrxsSDbrBZuqqiFpelnPCJSA=",
+    "rev": "7f511368a4ab2afd53bfbb6d12ec1fa1848b8485",
+    "hash": "sha256-yxHFkl/fI5CYRcOQEbNsDiZyueNjX5npyrYvaQeF2o0=",
     "commands": [
       "fenrir-voice"
     ],
     "with": "Fenrir keeps the voice you chose."
+  },
+  "arss": {
+    "name": "ARSS",
+    "about": "a reader for RSS and Atom feeds with a podcast player and a Czech TV and radio guide",
+    "by": "Pavel Vlček",
+    "version": "1.8.2",
+    "repo": "vlcekapps/arss-linux",
+    "rev": "b98d64bf957aa55ed5d1fce71c988adba19049f5",
+    "hash": "sha256-svSID1eDlfvoK8uc37QZbDutYTGTCVXyKgM4h+4tDp8=",
+    "commands": [
+      "arss"
+    ]
   }
 }

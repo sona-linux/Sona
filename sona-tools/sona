@@ -302,7 +302,8 @@ MANAGER_TOPICS = [
     ("menu", "Main Menu",
      "main menu start menu applications menu hide show rename"),
     ("desktops", "Desktops",
-     "desktops desktop environment mate kde plasma lindeck sona desktop switch desktop session install remove"),
+     "desktops desktop environment mate kde plasma lindeck sona desktop switch desktop session install remove "
+     "start button taskbar"),
     ("all", "Services",
      "services task manager background services daemon systemd running services ssh syncthing flatpak"),
     ("update", "Updates",
@@ -1211,6 +1212,23 @@ def _write_program_choice(choice):
         save_removed(choice)
 
 
+def start_button_wanted():
+    """Whether the Start button is shown, as sona-desktop reads it."""
+    data = load_json(os.path.expanduser("~/.config/sona/desktop.json"), {})
+    return not isinstance(data, dict) or data.get("start_button") is not False
+
+
+TRAY_NAMES = ("system-tray", "sona-tray")     # a program of its own until January 2027
+
+
+def tray_wanted():
+    """Whether programs are offered the System Tray, as sona-tray reads it."""
+    data = load_json(os.path.expanduser("~/.config/sona/tray.json"), {})
+    if isinstance(data, dict) and isinstance(data.get("tray"), bool):
+        return data["tray"]
+    return not set(TRAY_NAMES) & set(load_removed())
+
+
 def do_add(names, log):
     need_flake()
     apps = load_apps()
@@ -1229,6 +1247,8 @@ def do_add(names, log):
                 log(f"{p['name']} is already installed.")
         elif n in removed:
             back_raw.append(n)
+        elif n in TRAY_NAMES:
+            log("The System Tray is a part of the Sona desktop: Super+B opens it.")
         elif n in apps and n in not_built:
             waiting.append(n)
             log(left_out_words([n]))
@@ -1301,6 +1321,9 @@ def do_remove(names, log):
                     kept.append(p)
         elif n in removed:
             log(f"{n} is already removed.")
+        elif n in TRAY_NAMES:
+            log("The System Tray is a part of the Sona desktop. To have no tray: Sona Manager, "
+                "Desktops, Offer programs the System Tray (or in a terminal: sona-tray off).")
         elif n in installed_names or is_core_package(n):
             raw_out.append(n)
             reason = core_package_reason(n)
@@ -3572,7 +3595,7 @@ class MateLock:
 DESKTOP_CHOICES = [
     ("sona", "Sona desktop",
      "Sona's own desktop: the Sona Main Menu on the Super key, no panel, "
-     "Alt+Tab read aloud, and Caja for files"),
+     "Alt+Tab read aloud, and Sona Files for files"),
     ("mate", "MATE",
      "MATE's desktop, with its panel, menu and Desktop icons, and Sona's "
      "keys as MATE keyboard shortcuts"),
@@ -10994,8 +11017,21 @@ SPEECHD_ENGINES = {"openevv": "OpenEVV (Eloquence, the same voice as Linda)",
                    "leopardspeech-generic": "Apple Leopard voices (retro)",
                    "lionspeech-generic": "Apple Lion voices (retro)",
                    "dectalk-generic": "DECtalk",
+                   # Reborn voices (reborn-voices.nix)
+                   "winspeech": "WinSpeech (reborn)",
+                   "provoice": "First Byte ProVoice (reborn)",
+                   "cybertalk": "Panasonic CyberTalk (reborn)",
+                   "acuvoice": "AcuVoice (reborn)",
+                   "sbtalker": "SmoothTalker, the voice of Dr. Sbaitso (reborn)",
+                   "softvoice": "SoftVoice (reborn)",
+                   "keynote-gold": "Keynote GOLD (reborn)",
+                   "infovox230": "Infovox 230 (reborn)",
+                   "prose2000": "Speech Plus Prose 2000 (reborn)",
+                   "mitalk": "MITalk (reborn)",
+                   "openorpheus": "Orpheus (reborn)",
                    "klattara": "Klattara",
                    "reloq": "ReLoq C",
+                   "infovox330": "Infovox 330",
                    # DECtalk PC (dectalk-pc-module.nix): one engine for each
                    # release of the card's software, as its settings files
                    # name them.
@@ -11020,6 +11056,11 @@ SPEECHD_ENGINES = {"openevv": "OpenEVV (Eloquence, the same voice as Linda)",
 SPEECHD_DTPC1_VOICES = [("MALE1", "Paul"), ("MALE2", "Harry"), ("MALE3", "Frank"),
                         ("FEMALE1", "Betty"), ("FEMALE2", "Ursula"), ("FEMALE3", "Wendy"),
                         ("CHILD_MALE", "Dennis"), ("CHILD_FEMALE", "Kit")]
+# The versions of Infovox 230 (reborn-voices.nix) to choose from, each with
+# its own pronunciation rules. The engine's own command keeps the choice, and
+# the engine looks at it before each message.
+INFOVOX_COMMAND = "infovox230-settings"
+INFOVOX_VERSIONS = [("2.2", "2.2, of 2002"), ("1.12", "1.12, of 1998")]
 # The engines a running speech-dispatcher was last told to read again for
 # (speechd_reload_changed).
 SPEECHD_RELOADED = os.path.expanduser("~/.local/state/sona/speechd-reloaded")
@@ -11353,10 +11394,46 @@ def speechd_reload_changed():
     return told
 
 
-def speechd_say(text, **trying):
+def infovox_version():
+    """The synth version that Infovox 230 speaks with, one of
+    INFOVOX_VERSIONS. None when Speech Dispatcher doesn't have that engine,
+    or has one from before there was a choice."""
+    if "infovox230" not in speechd_engines():
+        return None
+    try:
+        r = subprocess.run([INFOVOX_COMMAND, "SynthVersion"], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.match(r"SynthVersion is (\S+)\. ", r.stdout)
+    return m.group(1) if m and m.group(1) in dict(INFOVOX_VERSIONS) else None
+
+
+def set_infovox_version(version):
+    """Every program of yours that speaks with an Infovox 230 voice has this
+    version from the next message on, but for a voice that was chosen with a
+    synth version in its name: that one keeps its own."""
+    try:
+        r = subprocess.run([INFOVOX_COMMAND, "SynthVersion", version], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"The synth version couldn't be changed: {e}") from e
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "The synth version couldn't be changed.")
+
+
+def infovox_preview(version):
+    """Hear a version before it is chosen."""
+    speechd_say(f"This is Infovox 230, synth version {version}.",
+                voice=f"American English Male+synth version {version}",
+                DefaultModule="infovox230")
+
+
+def speechd_say(text, voice=None, **trying):
     """Say something through Speech Dispatcher. trying: settings to hear
     before they are saved (DefaultModule, DefaultVoiceType, DefaultRate,
-    DefaultPitch, DefaultVolume); the saved ones are used for the rest."""
+    DefaultPitch, DefaultVolume); the saved ones are used for the rest.
+    voice: one of the engine's own voices, by its name."""
     if not trying:
         subprocess.Popen(["spd-say", text])
         return
@@ -11373,8 +11450,8 @@ def speechd_say(text, **trying):
                       "-p", str(int(float(sd["DefaultPitch"]))),
                       # spd-say's volume and the setting's (DefaultVolume)
                       # both run from -100 to 100: the same number.
-                      "-i", str(int(float(sd["DefaultVolume"]))),
-                      text])
+                      "-i", str(int(float(sd["DefaultVolume"])))]
+                     + (["-y", voice] if voice else []) + [text])
 
 
 # ---------- Recent changes ----------
@@ -13457,8 +13534,8 @@ TOUR = [
      "chooses, Escape closes. Alt+F1 opens it too. Hold Alt and press Tab "
      "to go to another window: each Tab reads the next one, and letting go "
      "of Alt goes there. Super+D (the Windows key and D) shows the desktop, where "
-     "the Sona Manual and What's new in Sona are. Control+Alt+T opens a "
-     "terminal."),
+     "the Sona Manual and What's new in Sona are. Super+E opens your files "
+     "in Sona Files. Control+Alt+T opens a terminal."),
     ("Sona Manager",
      "Sona Manager is the control panel: System, Administration, Sona "
      "Manager. Its categories are in a list on the left: software, sound, "
@@ -23658,15 +23735,37 @@ def run_gui(update=False, tab=None, fix=None):
                 ("Use the selected desktop", self.desktop_use),
                 ("Install the selected desktop", lambda: self.desktop_change("add")),
                 ("Remove the selected desktop", lambda: self.desktop_change("remove"))])
-            # The System Tray (sona-tray, Super+B), when it is installed:
-            # whether programs are offered a tray to hide in (sona-tray on/off).
+            # The System Tray (sona-tray, Super+B): whether programs are
+            # offered a tray to hide in (sona-tray on/off).
             self.tray_check = Gtk.CheckButton.new_with_label(nm(
                 "Offer programs the System Tray (Super+B)"))
             self.tray_check.set_no_show_all(True)
             self.tray_check.connect("toggled", self.tray_toggled)
             page.pack_start(self.tray_check, False, False, 0)
+            # The Start button of the Sona desktop (sona-desktop start-button on/off).
+            self.start_check = Gtk.CheckButton.new_with_label(nm(
+                "Show the Start button at the bottom of the screen"))
+            self.start_check.connect("toggled", self.start_toggled)
+            page.pack_start(self.start_check, False, False, 0)
             page.on_show = self.refresh_desktops
-            self.add_tab(page, "Desktops", [self.desktops] + btns + [self.tray_check], "desktops")
+            self.add_tab(page, "Desktops", [self.desktops] + btns + [self.tray_check, self.start_check],
+                         "desktops")
+
+        def start_toggled(self, check):
+            if getattr(self, "start_sync", False):
+                return
+            want = check.get_active()
+            try:
+                out = subprocess.run(["sona-desktop", "start-button", "on" if want else "off"],
+                                     capture_output=True, text=True, timeout=10)
+                self.say(out.stdout.strip() or out.stderr.strip())
+            except (OSError, subprocess.TimeoutExpired) as e:
+                self.say(f"The Start button couldn't be changed: {e}")
+
+        def refresh_start_check(self):
+            self.start_sync = True
+            self.start_check.set_active(start_button_wanted())
+            self.start_sync = False
 
         def tray_toggled(self, check):
             if getattr(self, "tray_sync", False):
@@ -23684,13 +23783,13 @@ def run_gui(update=False, tab=None, fix=None):
             there = bool(shutil.which("sona-tray"))
             self.tray_check.set_visible(there)
             if there:
-                data = load_json(os.path.expanduser("~/.config/sona/tray.json"), {})
                 self.tray_sync = True
-                self.tray_check.set_active(not (isinstance(data, dict) and data.get("tray") is False))
+                self.tray_check.set_active(tray_wanted())
                 self.tray_sync = False
 
         def refresh_desktops(self):
             self.refresh_tray_check()
+            self.refresh_start_check()
             installed, _ = desktops_state()
             chosen, running = desktop_choice(), desktop_running()
             rows = []
@@ -25431,6 +25530,7 @@ def run_gui(update=False, tab=None, fix=None):
             sd = speechd_settings()
             synth = dict(SYNTHS).get(linda["synth"], linda["synth"])
             punct = dict(PUNCTUATION).get(linda["punctuation"], str(linda["punctuation"]))
+            version = infovox_version()
             keep = self.selected(self.speech)
             self.fill(self.speech, [
                 ("screen-reader", "Screen reader: " + READERS[
@@ -25457,7 +25557,8 @@ def run_gui(update=False, tab=None, fix=None):
                 ("DefaultVolume", f"Speech Dispatcher volume: {sd['DefaultVolume']}"),
                 ("DefaultVoiceType", "Speech Dispatcher voice: "
                  + speechd_voice_label(sd["DefaultModule"], sd["DefaultVoiceType"])),
-            ])
+            ] + ([("infovox-version", "Infovox 230 synth version: "
+                   + dict(INFOVOX_VERSIONS)[version])] if version else []))
             self.reselect(self.speech, keep)
 
         def edit_speech(self):
@@ -25509,6 +25610,22 @@ def run_gui(update=False, tab=None, fix=None):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w") as f:
                     f.write(got + "\n")
+                self.refresh_speech()
+                for row in self.speech.get_children():
+                    if row.app_name == key:
+                        self.say(row.plain_text)
+                return
+            if key == "infovox-version":
+                current = infovox_version()
+                got = self.pick_value("Infovox 230 synth version", current, INFOVOX_VERSIONS,
+                                      preview=infovox_preview)
+                if got is None or got == current:
+                    return
+                try:
+                    set_infovox_version(got)
+                except RuntimeError as e:
+                    self.tell(str(e), True)
+                    return
                 self.refresh_speech()
                 for row in self.speech.get_children():
                     if row.app_name == key:

@@ -1,9 +1,18 @@
 {
+  "acuvoice-c89": {
+    "from": "commits",
+    "repo": "sona-linux/acuvoice-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "463e8feade2f2740855e2afd722e40766f319a87",
+    "hash": "sha256-Osr6LD2ZdyIEW17WtcGyaWc4jsWk8qdziQMQGK4XJFo="
+  },
   "antigravity-cli": {
     "from": "antigravity",
     "version": "1.6.8",
-    "build": "5104490874011648",
-    "hash": "sha256-9pmuZw2DrlUF52b/p9ykKpVQq+GwGprJF71DfWsw0a4="
+    "build": "6591656015822848",
+    "hash": "sha256-AC0bAeRVqNGCh16lBJDMbpsvIiup2/X6+bUEoldywxI="
   },
   "brailleblaster": {
     "from": "releases",
@@ -38,6 +47,15 @@
     "rev": "ce3e4c7aca1831d52254a086acd6d724f3a81e69",
     "hash": "sha256-kPgNylOivSntPiyZf//zKJG4CZGCeIL0dVcV3QRT6k8=",
     "vendorHash": "sha256-98YSHmfb73tDqUJlUFuIK1qsHBADkQFZ59WubtE0Fs4="
+  },
+  "cybertalk-c89": {
+    "from": "commits",
+    "repo": "sona-linux/cybertalk-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "c21e7522b59df24d66de00967a3e6027bbeb93c8",
+    "hash": "sha256-c8KPynFjXAT7bZsMCSDbHhCaIr+8EPL0AHCppSj2itU="
   },
   "dectalk": {
     "from": "commits",
@@ -74,6 +92,33 @@
     "version": "1.9.9",
     "hash": "sha256-rxrufftEWlbwTwuB0rA7BkEci2k0QVo+kVEF0dRC0QM="
   },
+  "infovox-330": {
+    "from": "commits",
+    "repo": "sona-linux/infovox330sapi5",
+    "branch": "infovox330sapi5",
+    "part": "core",
+    "version": "1.0.2",
+    "rev": "e01c6212762cccd01860c1ec5698724d61125703",
+    "hash": "sha256-cBq4AAlZN0sYxQQPcm+tymZFPkB2jln9iHsEtHTgFvk="
+  },
+  "infovox-230-reborn": {
+    "from": "commits",
+    "repo": "sona-linux/infovox-230-reborn",
+    "branch": "main",
+    "part": "core",
+    "version": "1.1.0-unstable-2027-01-01",
+    "rev": "ce0851d59a7c34589f11e13bcf10ef075c2eb959",
+    "hash": "sha256-VFZpy5FELXu2ORTj7D6hVZekCOrQUxZEneOd616qfO8="
+  },
+  "keynote-gold-c89": {
+    "from": "commits",
+    "repo": "sona-linux/keynote-gold-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "4e2f20a1998b9a1272e1ff0298909fcad53461e0",
+    "hash": "sha256-ohWGJe2mdQVxjKyNTz4PfqmTlpJDrqkutDFyf5zc8xk="
+  },
   "klattara": {
     "from": "commits",
     "repo": "sona-linux/Klattara",
@@ -98,6 +143,15 @@
     "version": "1.95.0-20261224.1",
     "hash": "sha256-pIUR22BBJ+ME86TVRHwwqZLJFn+9oKaEWB0/7awqpp4="
   },
+  "mitalk-reborn": {
+    "from": "commits",
+    "repo": "sona-linux/mitalk_reborn",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "b8e31a501eed398560cc79ebad63fb035d83b74d",
+    "hash": "sha256-7pRkuHNZNseucddvkSq6cnOd+u+waPmv30vDFa1eWlo="
+  },
   "nfl-football-4": {
     "from": "commits",
     "repo": "sona-linux/nfl-football-4-audio-game",
@@ -105,6 +159,15 @@
     "version": "1.1.0",
     "rev": "0e1984e545a8fc4851250fbdc536975f3c5e8a9c",
     "hash": "sha256-7iMl8IyibJG88/ovSvf+XkDou3E9OF45TnHJJqzv+/s="
+  },
+  "openorpheus": {
+    "from": "commits",
+    "repo": "sona-linux/OpenOrpheus",
+    "branch": "main",
+    "part": "core",
+    "version": "1.1-unstable-2026-12-31",
+    "rev": "cbe476d950fe64d98f742d0e919e7572f8e42615",
+    "hash": "sha256-4LJ2/zTQmGERvOJ8I81YcpH1iv9eVNzZlQQK99hwe+4="
   },
   "pockettts-linda": {
     "from": "commits",
@@ -114,6 +177,24 @@
     "version": "0.3.0-unstable-2026-12-25",
     "rev": "162d17b1f01ba1f05441216955153d1e9933243d",
     "hash": "sha256-5ucTQemwJbdk3zxOwnlM5XXyUjpvrrTJxPXDlKDCnmY="
+  },
+  "prose2000-reborn": {
+    "from": "commits",
+    "repo": "sona-linux/prose2000_reborn",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "3c21119fdd70810402db2d2c11adce8ea53fd101",
+    "hash": "sha256-DS6u9tTVqeRE/LN2NpLmqKCCwvdd3gR9qezIp68RUzo="
+  },
+  "provoice-c89": {
+    "from": "commits",
+    "repo": "sona-linux/provoice-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "5aa5012b96515756a704533f72bc6a36fa73b7e0",
+    "hash": "sha256-N52gzmCA8eefDtTJtPmV9J1mo6R1pFmAydfrbxLZd9U="
   },
   "reloq-c": {
     "from": "commits",
@@ -130,6 +211,24 @@
     "tag": "v@VERSION@",
     "version": "2.3",
     "hash": "sha256-ZHxAnTkUzhgeZhmLJKpsAYF944/noskdKTfm1EmFfD4="
+  },
+  "sbtalker-c89": {
+    "from": "commits",
+    "repo": "sona-linux/sbtalker-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "37b21d326da72fdb60c49b6d9611856fd9db6c86",
+    "hash": "sha256-ZZ4poMUhCHygU+7sPqrn5NsEF8C8uUcmef/6IPt1oWA="
+  },
+  "softvoice-c89": {
+    "from": "commits",
+    "repo": "sona-linux/softvoice-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "1796f2311f5334f39f4c75c2a17bf93646e9fc20",
+    "hash": "sha256-sxq8Yd5zzxByBLJTMiMh2lPI5tdWtHNLfMNzKwCD/QQ="
   },
   "steam-audio": {
     "from": "releases",
@@ -157,5 +256,14 @@
     "why": "The game and its server on sonalinux.com must be the same build: whoever puts a new build on the server changes it here.",
     "version": "1.95.0-20261217.12",
     "hash": "sha256-rJa15UqDq5vZgXhdaH3jW28KgdFwehUo+jZvCA4a2Qo="
+  },
+  "winspeech-c89": {
+    "from": "commits",
+    "repo": "sona-linux/winspeech-c89",
+    "branch": "main",
+    "part": "core",
+    "version": "1.0.0-unstable-2026-12-31",
+    "rev": "a41816979d88ce8f8c29093afbb4d761d8b86a23",
+    "hash": "sha256-tK/gvwdEyzVt+6zYRhYibKrcqMA3ARZo1n3rZAINYp4="
   }
 }

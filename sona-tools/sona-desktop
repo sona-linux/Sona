@@ -8,6 +8,7 @@ list behind every window.
     sona-desktop open WHAT  for the keys: open the email program (email),
                           the web browser (web) chosen in Sona Manager's
                           Default Programs, or your home folder (home)
+    sona-desktop start-button on (or off)  show the Start button, or not
     sona-desktop drives   in MATE (when it is chosen instead of the Sona
                           desktop): only says when a USB stick or drive is
                           ready or removed, as MATE only plays a sound
@@ -18,7 +19,7 @@ would say nothing.
 
 Keys in the list:
     Enter           open the file, folder, program or drive
-    Menu key        (or Shift+F10) what can be done with it
+    Menu key        (or Shift+F10, or Shift+Enter) what can be done with it
     Delete          move it to the trash
     F2              rename it
     Control+C, Control+X, Control+V
@@ -26,17 +27,27 @@ Keys in the list:
     Control+Shift+N make a new folder
     Alt+Enter       its properties: kind, size, date; free space of a drive
     F5              read the folder again
+    Space           pick a file, to do something with several (Control+A
+                    picks all, Escape lets go of them)
     a letter        jump to the next name that starts with it
 The first two lines are always your home folder and the trash. After them
 come the USB sticks and drives that are plugged in.
 
-The Desktop also looks after those drives, as MATE's file manager did: a
+The Start button is in a bar along the bottom of the screen, and windows
+that fill the screen end above it. A click or a finger on it opens the Sona
+Main Menu, as the Windows key does. Tab goes to it from the list, Enter or
+Space presses it, and Tab or Escape goes back to the list. To have none:
+Sona Manager, Desktops, Show the Start button. (MATE has a menu of its own
+on its panel, so there is no Start button there.)
+
+The Desktop also looks after those drives: a
 USB stick or drive is made ready to use when it is plugged in (and at log
 in), and that is said aloud, by a notification. "Safely remove" in a
 drive's menu makes it safe to unplug.
 
-Folders open in Caja, the file manager. Caja draws its own Desktop (a
-field of icons) only in MATE, never over this one.
+sona-files (sona-desktop files [FOLDER]) is the same list for any other
+folder: Sona Files, below, the file manager of Sona. In MATE, this same
+Desktop is the desktop (sona-desktop-mate.desktop).
 """
 
 import json
@@ -48,7 +59,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -58,6 +69,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 HOME, TRASH = "home", "trash"
 # A drive's line holds this and then where the drive's files are.
 DRIVE = "drive:"
+# Said after the name of a file that was picked with Space.
+PICKED = ", picked"
 
 
 def unpluggable(mount):
@@ -249,6 +262,27 @@ def write_shortcut(path, source=None, **words):
 
 # ----- what fits the kind of file -----
 
+def is_far(path):
+    """Whether a file is on a server (gvfs shows those as folders there):
+    each look at it takes a while."""
+    return path.startswith(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/0", "gvfs") + "/")
+
+
+def is_cloud(path):
+    """Whether a file is in a cloud account (~/Cloud/<account>): a folder
+    here, but every look at it goes to the service, so it can take as long
+    as a server folder. ~/Cloud itself is on this computer."""
+    cloud = os.path.join(os.path.expanduser("~"), "Cloud")
+    return path.startswith(cloud + "/")
+
+
+def is_slow(path):
+    """Whether reading a folder can take a while: a server, or a cloud
+    account. Those are read in the background, so a slow answer does not
+    lock the desktop up while it waits."""
+    return is_far(path) or is_cloud(path)
+
+
 def music_in(folder, most=1000):
     """The sound files in a folder and the folders in it, in order. Only a
     first look is taken (most files), so that a large drive is no wait."""
@@ -305,20 +339,59 @@ def with_letters(entries):
     return out
 
 
-def load_sort():
+def load_settings():
     try:
         with open(SETTINGS) as f:
-            kept = json.load(f).get("sort")
-    except (OSError, ValueError, AttributeError):
-        kept = None
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def save_setting(name, value):
+    """Keep one choice; the others stay as they are."""
+    kept = {**load_settings(), name: value}
+    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+    with open(SETTINGS + ".new", "w") as f:
+        json.dump(kept, f)
+    os.replace(SETTINGS + ".new", SETTINGS)
+
+
+def load_sort():
+    kept = load_settings().get("sort")
     return kept if kept in dict(SORTS) else "name"
 
 
+def folders_first():
+    """Folders before files, whatever the order: unless it was switched off."""
+    return load_settings().get("folders_first") is not False
+
+
+def start_button_wanted():
+    """Whether the Start button is shown: unless it was switched off."""
+    return load_settings().get("start_button") is not False
+
+
+def set_start_button(want):
+    """sona-desktop start-button on, or off. The Desktop that runs sees it at once."""
+    save_setting("start_button", want)
+    print("The Start button is shown." if want else
+          "The Start button is gone. The Windows key still opens the Main Menu.")
+    return 0
+
+
+def start_folder():
+    """Where a new window of Sona Files starts: the home folder, or what was
+    picked in Preferences. One that is not there now (a drive that was taken
+    out) is the home folder for this time."""
+    kept = load_settings()
+    place = kept.get("last") if kept.get("start") == "last" else kept.get("start")
+    return place if isinstance(place, str) and os.path.isabs(place) and os.path.isdir(place) \
+        else os.path.expanduser("~")
+
+
 def save_sort(sort):
-    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    with open(SETTINGS + ".new", "w") as f:
-        json.dump({"sort": sort}, f)
-    os.replace(SETTINGS + ".new", SETTINGS)
+    save_setting("sort", sort)
 
 
 def things(n):
@@ -422,25 +495,14 @@ def folder_size(path):
     return count, size
 
 
-class Desktop(Gtk.Window):
-    def __init__(self):
-        super().__init__(title="Desktop")
-        # The kind of window that stays behind all others, fills the
-        # screen, and is not in the Alt+Tab list.
-        self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
-        self.set_decorated(False)
-        self.set_skip_taskbar_hint(True)
-        self.set_skip_pager_hint(True)
-        self.stick()
-        self.fit()
-        screen = Gdk.Screen.get_default()
-        screen.connect("size-changed", lambda *_: self.fit())
-        screen.connect("monitors-changed", lambda *_: self.fit())
+class FileList(Gtk.Window):
+    """A window with files in a list, and all that can be done with them:
+    the Desktop, and Sona Files for any other folder."""
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
-        self.add(box)
-        label = Gtk.Label(label="_Desktop", use_underline=True, xalign=0)
-        box.pack_start(label, False, False, 0)
+    hidden = False            # hidden files are left out
+
+    def set_up(self, box, name, label=None):
+        """The list and the line of text below it, in box."""
         # name shown, what it is (HOME, TRASH or a path)
         self.store = Gtk.ListStore(str, str)
         self.view = Gtk.TreeView(model=self.store, headers_visible=False)
@@ -451,8 +513,9 @@ class Desktop(Gtk.Window):
         # Menu key, F2, Delete and the others did nothing.
         self.view.set_enable_search(False)
         self.typed, self.typed_at = "", 0.0
-        self.view.get_accessible().set_name("Desktop")
-        label.set_mnemonic_widget(self.view)
+        self.view.get_accessible().set_name(name)
+        if label is not None:
+            label.set_mnemonic_widget(self.view)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.view)
         box.pack_start(scroll, True, True, 0)
@@ -467,20 +530,6 @@ class Desktop(Gtk.Window):
         self.hold = Gtk.GestureLongPress.new(self.view)
         self.hold.set_touch_only(True)
         self.hold.connect("pressed", self.held)
-        # The Desktop is never closed. (Window managers don't offer to
-        # close a desktop; if one ever does, it asks about leaving.)
-        self.connect("delete-event", lambda *_: self.leave() or True)
-
-        self.folder = Gio.File.new_for_path(desktop_folder())
-        try:
-            self.folder.make_directory_with_parents(None)
-        except GLib.Error:
-            pass
-        try:
-            self.monitor = self.folder.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
-            self.monitor.connect("changed", lambda *_: self.fill_soon())
-        except GLib.Error:
-            self.monitor = None
         self.filling = 0
         self.sort = load_sort()
         self.working = False      # files are being copied or moved
@@ -498,29 +547,43 @@ class Desktop(Gtk.Window):
         self.files_waiting = False      # whether there are files to paste
         self.clipboard.connect("owner-change", self.look_at_clipboard)
         self.look_at_clipboard()
-        # USB sticks and drives.
-        self.began = time.monotonic()
+        self.picked = set()       # paths of the files picked with Space
         self.mounts = {}          # where its files are -> the drive, for the list
         self.removing = set()     # being removed safely: said here, not twice
+        self.monitor = None
         try:
             self.volumes = Gio.VolumeMonitor.get()
-            self.volumes.connect("volume-added", lambda _m, v: self.make_ready(v))
-            self.volumes.connect("mount-added", self.drive_came)
-            self.volumes.connect("mount-removed", self.drive_went)
-            for volume in self.volumes.get_volumes():
-                self.make_ready(volume)
         except (GLib.Error, TypeError):
             self.volumes = None
-        self.fill()
 
-    def fit(self):
-        display = Gdk.Display.get_default()
-        monitor = display.get_primary_monitor() or display.get_monitor(0)
-        if monitor is None:
-            return
-        area = monitor.get_geometry()
-        self.move(area.x, area.y)
-        self.resize(area.width, area.height)
+    def where(self):
+        """What this folder is called when it is talked about."""
+        return "the Desktop"
+
+    def watch(self):
+        """Read the list again when something changes in the folder."""
+        if self.monitor is not None:
+            self.monitor.cancel()
+        try:
+            self.monitor = self.folder.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.monitor.connect("changed", lambda *_: self.fill_soon())
+        except GLib.Error:
+            self.monitor = None
+
+    def top_rows(self):
+        """Lines before the files: [(name, what)]."""
+        return []
+
+    def first_lines(self, event):
+        """Lines of the menu that only this kind of window has: after Open,
+        in the middle, and at the end."""
+        return []
+
+    def own_lines(self):
+        return []
+
+    def last_lines(self):
+        return [("Read the folder _again", self.fill, Gdk.KEY_F5, 0)]
 
     def say(self, text):
         self.status.set_text(text)
@@ -536,46 +599,53 @@ class Desktop(Gtk.Window):
             GLib.source_remove(self.filling)
         self.filling = GLib.timeout_add(400, self.fill)
 
+    def read_rows(self, folder):
+        """The files of a folder, in the order chosen: [(name, path)]."""
+        rows, first = [], folders_first()
+        children = folder.enumerate_children(
+            "standard::name,standard::display-name,standard::is-hidden,standard::type,"
+            "standard::size,standard::content-type,standard::is-symlink,time::modified",
+            Gio.FileQueryInfoFlags.NONE, None)
+        for info in children:
+            if (info.get_is_hidden() or info.get_name().endswith("~")) and not self.hidden:
+                continue
+            path = os.path.join(folder.get_path(), info.get_name())
+            name = info.get_display_name()
+            is_folder = info.get_file_type() == Gio.FileType.DIRECTORY
+            order = {"date": -info.get_attribute_uint64("time::modified"),
+                     "size": 0 if is_folder else -info.get_size(),
+                     "kind": "" if is_folder else info.get_content_type() or "~"}.get(self.sort, 0)
+            if is_folder:
+                name += ", folder"
+            elif name.endswith(".desktop"):
+                # A shortcut is shown by the name that is in it.
+                what = shortcut(path)
+                if what:
+                    name = what[0] + (", web page" if what[1] else ", program")
+            if info.get_is_symlink():
+                name += ", shortcut" if os.path.exists(path) else ", shortcut to something that is gone"
+            rows.append((first and not is_folder, order, name, path))
+        return [r[2:] for r in sorted(rows, key=lambda r: (r[0], r[1], r[2].lower()))]
+
     def fill(self):
         self.filling = 0
+        try:
+            rows = self.read_rows(self.folder)
+        except GLib.Error:
+            rows = []
+        self.show_rows(rows)
+        return False
+
+    def show_rows(self, rows):
         keep = self.selected()
         model, it = self.view.get_selection().get_selected()
         was_at = model.get_path(it).get_indices()[0] if it else 0
-        rows = []
-        try:
-            children = self.folder.enumerate_children(
-                "standard::name,standard::display-name,standard::is-hidden,standard::type,"
-                "standard::size,standard::content-type,standard::is-symlink,time::modified",
-                Gio.FileQueryInfoFlags.NONE, None)
-            for info in children:
-                if info.get_is_hidden() or info.get_name().endswith("~"):
-                    continue
-                path = os.path.join(self.folder.get_path(), info.get_name())
-                name = info.get_display_name()
-                folder = info.get_file_type() == Gio.FileType.DIRECTORY
-                order = {"date": -info.get_attribute_uint64("time::modified"),
-                         "size": 0 if folder else -info.get_size(),
-                         "kind": "" if folder else info.get_content_type() or "~"}.get(self.sort, 0)
-                if folder:
-                    name += ", folder"
-                elif name.endswith(".desktop"):
-                    # A shortcut is shown by the name that is in it.
-                    what = shortcut(path)
-                    if what:
-                        name = what[0] + (", web page" if what[1] else ", program")
-                if info.get_is_symlink():
-                    name += ", shortcut" if os.path.exists(path) else ", shortcut to something that is gone"
-                rows.append((order, name, path))
-        except GLib.Error:
-            pass
-        rows = [r[1:] for r in sorted(rows, key=lambda r: (r[0], r[1].lower()))]
         self.store.clear()
-        self.store.append(("Home folder", HOME))
-        self.store.append(("Trash", TRASH))
-        for row in self.drive_rows():
+        for row in self.top_rows():
             self.store.append(row)
-        for row in rows:
-            self.store.append(row)
+        self.picked &= {path for _, path in rows}
+        for name, path in rows:
+            self.store.append((name + PICKED if path in self.picked else name, path))
         # The focus stays on the line it was on. If that one is gone (it
         # was moved to the trash), it stays at the same place in the
         # list, on what came after it.
@@ -585,12 +655,12 @@ class Desktop(Gtk.Window):
                 if row[1] == keep[1]:
                     place = i
                     break
-        self.view.set_cursor(Gtk.TreePath(place), None, False)
-        return False
+        if len(self.store):
+            self.view.set_cursor(Gtk.TreePath(place), None, False)
 
     def selected(self):
         model, it = self.view.get_selection().get_selected()
-        return (model[it][0], model[it][1]) if it else None
+        return (model[it][0].removesuffix(PICKED), model[it][1]) if it else None
 
     # ----- USB sticks and drives -----
 
@@ -653,9 +723,10 @@ class Desktop(Gtk.Window):
             notify(f"{mount.get_name()} was removed." if unpluggable(mount) else
                    f"{mount.get_name()} is closed.")
 
-    def safely_remove(self):
+    def safely_remove(self, mount=None):
         row = self.selected()
-        mount = self.mounts.get(row[1][len(DRIVE):]) if row and row[1].startswith(DRIVE) else None
+        if mount is None and row and row[1].startswith(DRIVE):
+            mount = self.mounts.get(row[1][len(DRIVE):])
         if mount is None:
             self.say("This is not a drive.")
             return
@@ -735,18 +806,21 @@ class Desktop(Gtk.Window):
             self.say("Couldn't open the folder: " + problem)
 
     def to_trash(self):
-        row = self.selected()
-        if not row or row[1] in (HOME, TRASH) or row[1].startswith(DRIVE):
+        files = self.files()
+        if not files:
             self.say("This one can't be moved to the trash.")
             return
-        name, path = row
-        try:
-            Gio.File.new_for_path(path).trash(None)
-        except GLib.Error as e:
-            self.say(f"Couldn't move {name} to the trash: {e.message}")
-            return
+        gone, trouble = [], None
+        for name, path in files:
+            try:
+                Gio.File.new_for_path(path).trash(None)
+                gone.append(name)
+                self.picked.discard(path)
+            except GLib.Error as e:
+                trouble = trouble or f"Couldn't move {name} to the trash: {e.message}"
         self.fill()
-        self.say(f"Moved {name} to the trash.")
+        said = f"Moved {gone[0] if len(gone) == 1 else things(len(gone))} to the trash." if gone else ""
+        self.say(" ".join(t for t in (said, trouble) if t))
 
     def rename(self):
         row = self.selected()
@@ -812,6 +886,39 @@ class Desktop(Gtk.Window):
             if row[1] == path:
                 self.view.set_cursor(Gtk.TreePath(i), None, False)
 
+    def files(self):
+        """What is done is done with these: the files that were picked, or
+        else the one on the line. [(name, path)]"""
+        if self.picked:
+            return [(row[0].removesuffix(PICKED), row[1]) for row in self.store if row[1] in self.picked]
+        file = self.file()
+        return [file] if file else []
+
+    def pick(self):
+        """Space: pick the file, or let it go again."""
+        file = self.file()
+        if not file:
+            self.say("This one can't be picked.")
+            return
+        model, it = self.view.get_selection().get_selected()
+        if file[1] in self.picked:
+            self.picked.discard(file[1])
+            model[it][0] = file[0]
+            self.say(f"Not picked. {len(self.picked)} picked.")
+        else:
+            self.picked.add(file[1])
+            model[it][0] = file[0] + PICKED
+            self.say(f"Picked. {len(self.picked)} picked.")
+
+    def pick_all(self, yes=True):
+        for row in self.store:
+            if row[1] in (HOME, TRASH) or row[1].startswith(DRIVE):
+                continue
+            name = row[0].removesuffix(PICKED)
+            (self.picked.add if yes else self.picked.discard)(row[1])
+            row[0] = name + PICKED if yes else name
+        self.say(f"{things(len(self.picked))} picked." if yes else "Nothing is picked any more.")
+
     def file(self):
         """The name and path of the line, if it is a file or folder of the
         Desktop: not the home folder, the trash or a drive."""
@@ -872,7 +979,7 @@ class Desktop(Gtk.Window):
         desk = self.folder.get_path()
         name = os.path.basename(os.path.normpath(chosen)) or "Whole computer"
         if os.path.realpath(os.path.dirname(chosen)) == os.path.realpath(desk):
-            self.say(f"{name} is on the Desktop already.")
+            self.say(f"{name} is in {self.where()} already.")
             return
         path = free_name(desk, name)
         try:
@@ -993,7 +1100,7 @@ class Desktop(Gtk.Window):
         path = os.path.join(self.folder.get_path(), os.path.basename(app.get_filename()))
         if os.path.lexists(path):
             self.go_to(path)
-            self.say(f"{name} is on the Desktop already.")
+            self.say(f"{name} is in {self.where()} already.")
             return
         try:
             write_shortcut(path, app.get_filename(), Name=name)
@@ -1011,19 +1118,20 @@ class Desktop(Gtk.Window):
         self.hold_files("cut")
 
     def hold_files(self, how):
-        row = self.file()
-        if not row:
+        files = self.files()
+        if not files:
             self.say("This one can't be copied from here." if how == "copy" else
                      "This one can't be cut.")
             return
-        self.holding = (how, [Gio.File.new_for_path(row[1]).get_uri()])
+        self.holding = (how, [Gio.File.new_for_path(path).get_uri() for _, path in files])
         if not Gtk.selection_owner_set(self.view, Gdk.SELECTION_CLIPBOARD,
                                        Gtk.get_current_event_time()):
             self.holding = None
             self.say("The clipboard is in use. Try again.")
             return
-        self.say(f"{row[0]} copied. Control+V pastes it." if how == "copy" else
-                 f"{row[0]} cut. It moves when you paste it.")
+        what = files[0][0] if len(files) == 1 else things(len(files))
+        self.say(f"{what} copied. Control+V pastes it." if how == "copy" else
+                 f"{what} cut. It moves when you paste it.")
 
     def hand_over(self, _view, data, info, _time):
         if not self.holding:
@@ -1074,7 +1182,7 @@ class Desktop(Gtk.Window):
         if None in paths:
             self.say("These files are on a server. Paste them in Files instead.")
             return
-        self.carry(paths, self.folder.get_path(), "the Desktop", how == "cut")
+        self.carry(paths, self.folder.get_path(), self.where(), how == "cut")
 
     def carry(self, paths, folder, where, move, after=""):
         """Copy or move files into folder, without keeping the Desktop busy."""
@@ -1096,6 +1204,7 @@ class Desktop(Gtk.Window):
 
         def done(made, trouble):
             self.working = False
+            self.picked.clear()
             if move and made and not trouble:
                 self.holding = None           # cut files can be pasted only once
                 self.files_waiting = False
@@ -1111,13 +1220,13 @@ class Desktop(Gtk.Window):
         threading.Thread(target=work, daemon=True).start()
 
     def send_to(self, uri):
-        row, mount = self.file(), self.mounts.get(uri)
+        files, mount = self.files(), self.mounts.get(uri)
         folder = mount.get_root().get_path() if mount else None
-        if not row or not folder:
+        if not files or not folder:
             self.say("That drive is no longer there.")
             return
         # (A shortcut: what it points to. A USB drive can't hold the link.)
-        self.carry([os.path.realpath(row[1])], folder, mount.get_name(), False,
+        self.carry([os.path.realpath(path) for _, path in files], folder, mount.get_name(), False,
                    " Before you unplug it, choose Safely remove." if unpluggable(mount) else "")
 
     # ----- other programs -----
@@ -1153,6 +1262,9 @@ class Desktop(Gtk.Window):
         """The lines that fit this kind of file, after Open. Only what works
         on this computer is offered. (Their letters are free in every menu:
         L, R and V.)"""
+        if is_far(path):
+            return [(f"Open with {name}".replace("_", "__"), lambda a=app: self.open_in(a, path))
+                    for name, app in other_programs(Gio.content_type_guess(path, None)[0] or "")]
         if os.path.isdir(path):
             songs = music_in(path)
             return [(f"P_lay the music in it ({things(len(songs))})",
@@ -1293,10 +1405,10 @@ class Desktop(Gtk.Window):
         dialog.destroy()
 
     def compress(self):
-        self.start("engrampa", "--add", os.path.realpath(self.file()[1]))
+        self.start("engrampa", "--add", *(os.path.realpath(path) for _, path in self.files()))
 
     def extract(self):
-        self.say("Extracting to the Desktop.")
+        self.say(f"Extracting to {self.where()}.")
         self.start("engrampa", "--extract-here", self.file()[1])
 
     def terminal(self):
@@ -1366,7 +1478,26 @@ class Desktop(Gtk.Window):
 
     # ----- properties -----
 
+    def sum_up(self, files):
+        """Properties of several files: how many, and how large together."""
+        self.say(f"Counting {things(len(files))}.")
+
+        def work():
+            count = size = 0
+            for _, path in files:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    more = folder_size(path)
+                    count, size = count + more[0], size + more[1]
+                elif os.path.lexists(path):
+                    count, size = count + 1, size + os.lstat(path).st_size
+            GLib.idle_add(lambda: self.show_text("Properties", (
+                f"Picked: {things(len(files))}\nFiles in them: {count}\nSize together: {size_words(size)}")) and False)
+        threading.Thread(target=work, daemon=True).start()
+
     def properties(self):
+        if self.picked:
+            self.sum_up(self.files())
+            return
         row = self.selected()
         if not row:
             return
@@ -1444,6 +1575,17 @@ class Desktop(Gtk.Window):
         self.fill()
         self.say("Sorted by " + dict(SORTS)[sort].replace("_", "").lower() + ".")
 
+    def mix_folders(self):
+        """The switch beside the order: folders before files, or mixed."""
+        want = not folders_first()
+        try:
+            save_setting("folders_first", want)
+        except OSError as e:
+            self.say(f"That can't be kept: {e.strerror}.")
+            return
+        self.fill()
+        self.say("Folders come before files." if want else "Folders and files are mixed.")
+
     def leave(self):
         subprocess.Popen(["sona-session", "quit", "shutdown"], stdin=subprocess.DEVNULL)
 
@@ -1458,17 +1600,27 @@ class Desktop(Gtk.Window):
         file = self.file()
         about = ("Prop_erties", self.properties, Gdk.KEY_Return, alt)
         paste = [("_Paste", self.paste, Gdk.KEY_v, control)] if self.files_waiting else []
-        entries = [("_Open", self.open)]
-        if event is not None:
-            # Opened by the mouse or a finger, which can't press Super:
-            # the Main Menu is here too.
-            entries.append(("Open the Sona _Main Menu", self.main_menu))
+        entries = [("_Open", self.open)] if row else []
+        entries += self.first_lines(event)
         if what.startswith(DRIVE):
-            entries += [("Safely _remove", self.safely_remove), about]
+            entries += [("Safely _remove", lambda: self.safely_remove()), about]
         elif what == TRASH:
             count = self.trash_count()
             entries += [("Empt_y Trash..." if count is None else f"Empt_y Trash, {things(count)}...",
                          self.empty_trash), about]
+        elif self.picked:
+            # Several files (they stay picked until something is done with
+            # them, or Escape): only what can be done with all of them.
+            n = len(self.picked)
+            drives = [(name.rsplit(", ", 1)[0].replace("_", "__"), lambda u=where[len(DRIVE):]: self.send_to(u))
+                      for name, where in self.drive_rows()]
+            entries = self.first_lines(event) + [(f"C_ut {things(n)}", self.cut, Gdk.KEY_x, control),
+                                     (f"_Copy {things(n)}", self.copy, Gdk.KEY_c, control), *paste]
+            entries += [("Sen_d to", drives)] if drives else []
+            entries += [("Compress (_zip)...", self.compress)] if shutil.which("engrampa") else []
+            entries += [None, ("Move to the _trash", self.to_trash, Gdk.KEY_Delete, 0), about,
+                        ("_Let go of them", lambda: self.pick_all(False), Gdk.KEY_Escape, 0)]
+            paste = []
         elif file:
             drives = [(name.rsplit(", ", 1)[0].replace("_", "__"), lambda u=where[len(DRIVE):]: self.send_to(u))
                       for name, where in self.drive_rows()]
@@ -1484,7 +1636,7 @@ class Desktop(Gtk.Window):
             entries += [None, ("Re_name", self.rename, Gdk.KEY_F2, 0),
                         ("Move to the _trash", self.to_trash, Gdk.KEY_Delete, 0), about]
             paste = []
-        else:
+        elif row:
             entries.append(about)
         entries += [None, *paste,
                     ("Ne_w", [("_Folder...", self.new_folder, Gdk.KEY_n, control | shift),
@@ -1494,12 +1646,13 @@ class Desktop(Gtk.Window):
                                                 ("A _file...", self.shortcut_file),
                                                 ("A fol_der...", lambda: self.shortcut_file(True))])]),
                     ("Sort _by", [(label + (", now" if sort == self.sort else ""), lambda s=sort: self.sort_by(s))
-                                  for sort, label in SORTS]),
-                    ("Open the Desktop _folder in Files", self.show_in_files),
+                                  for sort, label in SORTS] + [
+                                      None, ("_Folders before files" + (", now" if folders_first() else ""),
+                                             self.mix_folders)]),
+                    *self.own_lines(),
                     ("Term_inal here", self.terminal),
                     ("Sona Mana_ger: settings and programs", lambda: self.start("sona")),
-                    ("Read the Desktop _again", self.fill, Gdk.KEY_F5, 0), None,
-                    ("_Shut down, restart or log out", self.leave)]
+                    *self.last_lines()]
         return self.fill_menu(Gtk.Menu(), with_letters(entries))
 
     def fill_menu(self, menu, entries):
@@ -1558,7 +1711,7 @@ class Desktop(Gtk.Window):
         name = Gdk.keyval_name(event.keyval)
         held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
                               | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK)
-        files = {"c": self.copy, "x": self.cut, "v": self.paste}
+        files = {"c": self.copy, "x": self.cut, "v": self.paste, "a": self.pick_all}
         if held == Gdk.ModifierType.CONTROL_MASK and name.lower() in files:
             files[name.lower()]()
         elif held == Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK and name.lower() == "n":
@@ -1572,13 +1725,22 @@ class Desktop(Gtk.Window):
         elif name == "F5":
             self.fill()
             self.say("Desktop read again.")
-        elif name == "Menu":
+        elif name == "Menu" or (name in ("Return", "KP_Enter") and held == Gdk.ModifierType.SHIFT_MASK):
             self.menu()
+        elif name in ("space", "KP_Space") and not held and not self.name_goes_on():
+            self.pick()
+        elif name == "Escape" and self.picked:
+            self.pick_all(False)
         elif not held & ~Gdk.ModifierType.SHIFT_MASK:
             return self.jump(event.keyval)
         else:
             return False
         return True
+
+    def name_goes_on(self):
+        """Whether a Space belongs to a name that is being typed."""
+        return bool(self.typed) and time.monotonic() - self.typed_at < 1.0 and any(
+            row[0].lower().startswith(self.typed + " ") for row in self.store)
 
     def jump(self, keyval):
         """A letter goes to the next name that starts with it; letters typed
@@ -1605,6 +1767,1417 @@ class Desktop(Gtk.Window):
                     self.view.set_cursor(Gtk.TreePath(place), None, False)
                     return True
         return True
+
+
+class StartBar(Gtk.Window):
+    """The bar along the bottom of the screen with the Start button, for whoever looks
+    for it there: it opens the Main Menu with the mouse, a finger or the keyboard."""
+
+    def __init__(self, desktop):
+        super().__init__(title="Start bar")
+        self.desktop = desktop
+        # The kind of window that stays in front and is not in the Alt+Tab list. The
+        # window manager gives it the keyboard only when it is asked to (take_keyboard).
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.stick()
+        self.button = Gtk.Button(label="Start", always_show_image=True, margin=2)
+        self.button.set_image(Gtk.Image.new_from_icon_name("start-here", Gtk.IconSize.LARGE_TOOLBAR))
+        # Large enough for a finger. What the mouse shows is what a screen reader says too.
+        self.button.set_size_request(96, 36)
+        self.button.set_tooltip_text("Opens the Sona Main Menu, as the Windows key does")
+        self.button.connect("clicked", lambda *_: desktop.main_menu())
+        box = Gtk.Box()
+        box.pack_start(self.button, False, False, 0)
+        self.add(box)
+        self.connect("key-press-event", self.key)
+        self.connect("delete-event", lambda *_: True)
+        box.show_all()
+
+    def key(self, _bar, event):
+        held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                              | Gdk.ModifierType.SUPER_MASK)
+        if not held and event.keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Escape):
+            self.desktop.present_with_time(server_time())
+            self.desktop.view.grab_focus()
+            return True
+        return False
+
+    def take_keyboard(self):
+        self.button.grab_focus()
+        self.present_with_time(server_time())
+
+    def fit(self, area):
+        """Along the bottom of area; says how high the bar is."""
+        self.set_size_request(area.width, -1)
+        height = self.get_preferred_height()[1]
+        self.move(area.x, area.y + area.height - height)
+        self.keep_room(area, height)
+        return height
+
+    def keep_room(self, area, height):
+        """Tell the window manager that this strip is taken, so that no window covers the
+        button. Without python-xlib the bar is only in front of them."""
+        try:
+            gi.require_version("GdkX11", "3.0")
+            from gi.repository import GdkX11  # noqa: F401  (get_xid)
+            from Xlib import Xatom
+            from Xlib.display import Display
+            self.realize()
+            scale = self.get_scale_factor()
+            # Counted from the bottom of all screens together, not of this one.
+            bottom = (Gdk.Screen.get_default().get_height() - area.y - area.height + height) * scale
+            room = [0, 0, 0, bottom, 0, 0, 0, 0, 0, 0, area.x * scale, (area.x + area.width) * scale - 1]
+            display = Display()
+            window = display.create_resource_object("window", self.get_window().get_xid())
+            window.change_property(display.intern_atom("_NET_WM_STRUT"), Xatom.CARDINAL, 32, room[:4])
+            window.change_property(display.intern_atom("_NET_WM_STRUT_PARTIAL"), Xatom.CARDINAL, 32, room)
+            display.sync()
+            display.close()
+        except Exception as e:  # noqa: BLE001  (Xlib has many kinds; the Desktop must go on)
+            print(f"sona-desktop: no room kept for the Start button: {e}", file=sys.stderr)
+
+
+class Desktop(FileList):
+    bar = None                # the Start button's
+
+    def __init__(self):
+        super().__init__(title="Desktop")
+        # The kind of window that stays behind all others, fills the
+        # screen, and is not in the Alt+Tab list.
+        self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+        self.set_decorated(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.stick()
+        self.show_bar()
+        # Switched on or off in Sona Manager: it counts at once.
+        os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+        try:
+            self.choices = Gio.File.new_for_path(SETTINGS).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.choices.connect("changed", lambda *_: self.show_bar())
+        except GLib.Error:
+            pass
+        screen = Gdk.Screen.get_default()
+        screen.connect("size-changed", lambda *_: self.fit())
+        screen.connect("monitors-changed", lambda *_: self.fit())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
+        self.add(box)
+        label = Gtk.Label(label="_Desktop", use_underline=True, xalign=0)
+        box.pack_start(label, False, False, 0)
+        self.set_up(box, "Desktop", label)
+        # The Desktop is never closed. (Window managers don't offer to
+        # close a desktop; if one ever does, it asks about leaving.)
+        self.connect("delete-event", lambda *_: self.leave() or True)
+
+        self.folder = Gio.File.new_for_path(desktop_folder())
+        try:
+            self.folder.make_directory_with_parents(None)
+        except GLib.Error:
+            pass
+        self.watch()
+        # USB sticks and drives: the Desktop makes them ready, and says so.
+        self.began = time.monotonic()
+        if self.volumes is not None:
+            self.volumes.connect("volume-added", lambda _m, v: self.make_ready(v))
+            self.volumes.connect("mount-added", self.drive_came)
+            self.volumes.connect("mount-removed", self.drive_went)
+            for volume in self.volumes.get_volumes():
+                self.make_ready(volume)
+        self.fill()
+
+    def show_bar(self):
+        """The Start button's bar, unless it was switched off, or MATE's panel is there."""
+        want = start_button_wanted() and "MATE" not in os.environ.get("XDG_CURRENT_DESKTOP", "")
+        if want and self.bar is None:
+            self.bar = StartBar(self)
+            self.fit()
+            self.bar.show()
+        elif not want and self.bar is not None:
+            self.bar.destroy()
+            self.bar = None
+            self.fit()
+        elif not self.get_realized():
+            self.fit()
+
+    def key(self, view, event):
+        held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                              | Gdk.ModifierType.SUPER_MASK)
+        if self.bar is not None and not held and event.keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            self.bar.take_keyboard()
+            return True
+        return super().key(view, event)
+
+    def fit(self):
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return
+        # In MATE, the room its panels leave.
+        area = monitor.get_workarea() if "MATE" in os.environ.get("XDG_CURRENT_DESKTOP", "") else \
+            monitor.get_geometry()
+        self.move(area.x, area.y)
+        self.resize(area.width, area.height - (self.bar.fit(area) if self.bar is not None else 0))
+
+    def top_rows(self):
+        return [("Home folder", HOME), ("Trash", TRASH), *self.drive_rows()]
+
+    def first_lines(self, event):
+        # Opened by the mouse or a finger, which can't press Super: the
+        # Main Menu is here too.
+        return [("Open the Sona _Main Menu", self.main_menu)] if event is not None else []
+
+    def own_lines(self):
+        return [("Open the Desktop _folder in Files", self.show_in_files)]
+
+    def last_lines(self):
+        return [("Read the Desktop _again", self.fill, Gdk.KEY_F5, 0), None,
+                ("_Shut down, restart or log out", self.leave)]
+
+
+# ----- Sona Files: any other folder -----
+
+FILES_HELP = """Sona Files keyboard help
+
+Sona Files shows one folder as a plain list, like the Desktop.
+
+Going around
+  Enter: open the file, or go into the folder.
+  Backspace, or Alt+Up: out to the folder it is in.
+  Alt+Left and Alt+Right: back and forward, where you were.
+  Alt+Home: your home folder.
+  Control+L: type the folder to go to.
+  A letter: the next name that starts with it. Type more for a longer start.
+  The Go menu (Alt+G): your folders, the trash, the drives, and Servers.
+
+Searching
+  Control+F: find files by a part of their name, in this folder and the
+    folders in it. Escape stops, or goes back to the folder.
+
+Servers
+  Alt+G, then Servers, Connect to a server: SFTP, FTPS, FTP, a Windows
+    shared folder, or WebDAV. Then it is a folder like any other. Deleting
+    there is for good: a server has no trash.
+
+With files
+  Space: pick a file, to do something with several. Control+A picks all.
+    Escape lets go of them.
+  Control+C, Control+X, Control+V: copy, cut and paste.
+  Delete: move to the trash. F2: rename. Alt+Enter: properties.
+  Control+Shift+N: a new folder.
+  Shift+Enter, the Menu key or Shift+F10: everything you can do with the
+    line, or with the files you picked.
+
+In the trash
+  Enter: put it back where it was. Delete: delete it for good (it asks).
+
+The window
+  Alt by itself: the menus. F5: read the folder again.
+  Control+H: show or leave out hidden files.
+  Control+Comma: Preferences: the order, the folder to start in, folders
+  before files or mixed, and whether each folder opens in a window of its own.
+  Alt+P: places and drives: your folders, the trash, every drive with its
+  free space, and your servers. A letter goes to one at once. A drive can be
+  removed safely there too.
+  F1: this help.
+
+Windows and tabs
+  Super+E, anywhere in Sona: a new window, in the folder you start in.
+  Control+Enter: open the folder in a separate window.
+  Control+Shift+Enter: open it in another tab of this window.
+  Control+N: another window, and Control+T another tab, with this folder.
+  Control+Tab and Control+Shift+Tab: the next tab, the one before.
+  Control+W: close this tab; with the last one, the window.
+  View, Each folder in a window of its own: then Enter does that too.
+"""
+TRASHED = "trashed:"          # a thing in the trash: this, then its address
+
+# The kinds of server: (scheme, name, the port it has if none is typed).
+SERVER_KINDS = (("sftp", "SFTP (SSH), protected", 22), ("ftps", "FTPS, protected FTP", 21),
+                ("ftp", "FTP, not protected", 21), ("smb", "Windows shared folder", 445),
+                ("davs", "WebDAV, protected (https)", 443), ("dav", "WebDAV, not protected", 80))
+NOT_PROTECTED = {"ftp": "FTP", "dav": "This kind of WebDAV"}
+SERVERS = os.path.join(os.path.dirname(SETTINGS), "servers.json")
+
+
+def server_address(kind, host, folder="", user=""):
+    """The address of a folder on a server, or a sentence that says what is
+    wrong with what was typed: (address, None) or (None, sentence)."""
+    host, folder = host.strip(), folder.strip()
+    if "://" in host:
+        # A whole address was pasted.
+        parts = urlsplit(host)
+        kind, folder = parts.scheme.lower(), folder or unquote(parts.path)
+        user, host = user or unquote(parts.username or ""), parts.netloc.rpartition("@")[2]
+    if kind not in {k for k, _, _ in SERVER_KINDS}:
+        return None, f"{kind} is not a kind of server that Files knows."
+    host = host.strip("/\\").replace("\\", "/")
+    if "/" in host:
+        host, _, more = host.partition("/")
+        folder = folder or more
+    try:
+        parts = urlsplit("//" + host)
+        good = parts.hostname and (parts.port or 1) and not parts.username and not any(c.isspace() for c in host)
+    except ValueError:
+        good = False
+    if not good:
+        return None, "That is not the address of a server. It looks like ftp.example.com."
+    folder = folder.replace("\\", "/").strip("/")
+    if kind == "smb" and not folder:
+        return None, "A Windows computer needs the name of the shared folder too."
+    who = quote(user.strip(), safe="") + "@" if user.strip() else ""
+    return f"{kind}://{who}{host}/{quote(folder)}", None
+
+
+def load_servers():
+    """The servers that were kept: [(name, address)]. Passwords are not in
+    it: those are in the keyring, if the person wanted that."""
+    try:
+        with open(SERVERS) as f:
+            return [(str(x["name"]), str(x["address"])) for x in json.load(f)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def save_servers(servers):
+    os.makedirs(os.path.dirname(SERVERS), exist_ok=True)
+    fd = os.open(SERVERS + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump([{"name": n, "address": a} for n, a in servers], f, indent=1)
+    os.replace(SERVERS + ".new", SERVERS)
+
+
+def server_rows(place, sort, hidden, first=True):
+    """The files of a folder on a server: [(name, path)], in order. Read as
+    plain files and without GNOME's library (gvfs): that one crashed when
+    the window used it at the same time (FTPS, January 1, 2027)."""
+    rows = []
+    with os.scandir(place) as entries:
+        for entry in entries:
+            if not hidden and (entry.name.startswith(".") or entry.name.endswith("~")):
+                continue
+            try:
+                folder = entry.is_dir()
+                facts = entry.stat() if sort in ("date", "size") else None
+            except OSError:
+                folder, facts = False, None
+            order = {"date": -(facts.st_mtime if facts else 0),
+                     "size": 0 if folder or not facts else -facts.st_size,
+                     "kind": "" if folder else os.path.splitext(entry.name)[1].lower() or "~"}.get(sort, 0)
+            rows.append((first and not folder, order, entry.name + (", folder" if folder else ""), entry.path))
+    return [r[2:] for r in sorted(rows, key=lambda r: (r[0], r[1], r[2].lower()))]
+
+
+def find_in(folder, words, hidden, going, most=1000):
+    """Files and folders whose name has all the words: [(name, path)].
+    going() says whether the answer is still wanted."""
+    found = []
+    for where, folders, files in os.walk(folder):
+        if not going():
+            break
+        if not hidden:
+            folders[:] = [n for n in folders if not n.startswith(".")]
+        folders.sort(key=str.lower)
+        inside = os.path.relpath(where, folder)
+        for name in sorted(folders + files, key=str.lower):
+            if all(w in name.lower() for w in words) and (hidden or not name.startswith(".")):
+                found.append((name + (", folder" if name in folders else "")
+                              + ("" if inside == "." else f", in {inside}"), os.path.join(where, name)))
+                if len(found) >= most:
+                    return found
+    return found
+
+
+class Tab:
+    """One folder of a window of Sona Files, also while another is in front."""
+
+    def __init__(self, place):
+        self.place, self.on, self.found = place, None, None
+        self.before, self.after = [], []      # folders for back and forward
+
+
+class Files(FileList):
+    """One folder, and the way from folder to folder."""
+
+    def __init__(self, app, place=None):
+        super().__init__(application=app, title="Files", default_width=760, default_height=560)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.add(box)
+        self.bar = Gtk.MenuBar()
+        box.pack_start(self.bar, False, False, 0)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
+        box.pack_start(inner, True, True, 0)
+        self.label = Gtk.Label(xalign=0, use_underline=False)
+        inner.pack_start(self.label, False, False, 0)
+        self.hidden = False
+        self.trash = False
+        # There is one list, and it shows the tab in front.
+        self.tabs = [Tab(None)]
+        self.front = self.tabs[0]
+        self.before, self.after = self.front.before, self.front.after
+        self.asked = 0            # counts what was asked for: an older answer is dropped
+        self.found = None         # what a search found: (words, rows)
+        self.searching = 0        # which question is a search that goes on
+        self.folder = Gio.File.new_for_path(os.path.expanduser("~"))
+        self.set_up(inner, "Files")
+        buttons = Gtk.Box(spacing=6)
+        inner.pack_end(buttons, False, False, 0)
+        for text, action in (("_Open", self.open), ("_Back", self.back_or_out),
+                             ("_Places and drives", self.places_menu), ("_Menu", self.menu)):
+            button = Gtk.Button(label=text, use_underline=True)
+            button.connect("clicked", lambda _b, a=action: a())
+            buttons.pack_start(button, False, False, 0)
+        self.connect("key-press-event", self.menu_keys)
+        self.build_bar()
+        alt_opens_menus(self)
+        if self.volumes is not None:
+            for signal in ("mount-added", "mount-removed"):
+                self.volumes.connect(signal, self.drives_changed)
+        self.connect("destroy", self.closed)
+        self.go(place or start_folder(), quiet=True)
+
+    def closed(self, *_):
+        if self.monitor:
+            self.monitor.cancel()
+        # For a start in the last folder. Not the trash, and no server: it
+        # may need its password first.
+        path = self.folder.get_path()
+        if load_settings().get("start") == "last" and not self.trash and path and not is_far(path):
+            try:
+                save_setting("last", path)
+            except OSError:
+                pass
+
+    def where(self):
+        return self.name()
+
+    def name(self):
+        if self.trash:
+            return "the trash"
+        path = self.folder.get_path()
+        if path == os.path.expanduser("~"):
+            return "your home folder"
+        for mount in (self.volumes.get_mounts() if self.volumes else []):
+            if mount.get_root().get_path() == path:
+                return mount.get_name()
+        return os.path.basename(path) or "the whole computer"
+
+    # ----- going around -----
+
+    def go(self, place, focus=None, quiet=False, keep=True, then=None, otherwise=None):
+        """Show another folder. place: a path, an address, or "trash:///".
+        then is done once it is there, otherwise when it can't be read."""
+        self.asked += 1
+        mine = self.asked
+        if place.startswith("trash:"):
+            self.arrive(place, None, focus, quiet, keep, then)
+            return
+        if "://" in place:
+            file = Gio.File.new_for_uri(place)
+            path = file.get_path()
+            if not path or not os.path.exists(path):
+                self.connect_to(file, lambda path: mine == self.asked and
+                                self.go(path, focus, quiet, keep, then, otherwise))
+                return
+            place = path
+        place = os.path.abspath(os.path.expanduser(place))
+        called = os.path.basename(place) or place
+
+        def failed(why_not):
+            self.say(f"Couldn't open {called}: {why_not}")
+            if otherwise:
+                otherwise()
+        if not is_slow(place):
+            try:
+                with os.scandir(place):
+                    pass
+            except OSError as e:
+                failed(f"{e.strerror}.")
+                return
+            self.arrive(place, None, focus, quiet, keep, then)
+            return
+        self.read_far(place, lambda rows: self.arrive(place, rows, focus, quiet, keep, then), failed)
+
+    def read_far(self, place, done, failed):
+        """Read a slow folder (a server, a cloud account) in the
+        background. Said when it takes
+        long; an answer that came too late (something else was asked for
+        meanwhile) is dropped."""
+        mine, sort, hidden, first = self.asked, self.sort, self.hidden, folders_first()
+        waiting = GLib.timeout_add(1200, lambda: self.say("Still reading.") and False)
+
+        def finish(rows, trouble):
+            GLib.source_remove(waiting) if GLib.main_context_default().find_source_by_id(waiting) else None
+            if mine == self.asked:
+                failed(trouble) if trouble else done(rows)
+            return False
+
+        def work():
+            try:
+                rows, trouble = server_rows(place, sort, hidden, first), None
+            except OSError as e:
+                rows, trouble = None, why(e)
+            GLib.idle_add(finish, rows, trouble)
+        threading.Thread(target=work, daemon=True).start()
+
+    def arrive(self, place, rows, focus, quiet, keep, then):
+        """Show the folder that go() found."""
+        here = "trash:///" if self.trash else self.folder.get_path()
+        if keep and not quiet and here != place:
+            self.before.append(here)
+            self.after.clear()
+        self.trash = place.startswith("trash:")
+        self.folder = Gio.File.new_for_uri("trash:///") if self.trash else Gio.File.new_for_path(place)
+        self.found = None
+        self.picked.clear()
+        self.typed = ""
+        self.view.get_selection().unselect_all()
+        if self.trash or not is_slow(place):
+            self.watch()
+        elif self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
+        if rows is None:
+            self.fill()
+        else:
+            self.show_rows(rows)
+        if len(self.store):
+            self.view.set_cursor(Gtk.TreePath(0), None, False)
+        if focus:
+            self.go_to(focus)
+        name = self.name()
+        title = name[0].upper() + name[1:]
+        self.heading(title, title if self.trash else
+                     f"{title}: {unquote(self.folder.get_uri()) if is_far(place) else place}", quiet)
+        if then:
+            then()
+        self.fill_go()
+
+    def heading(self, title, line, quiet=False):
+        self.set_title(f"{title} - Files")
+        self.line = line
+        self.show_line()
+        self.view.get_accessible().set_name(title)
+        count = len(self.store)
+        words = f"{title}, {things(count) if count else 'empty'}." + ("" if self.found else self.drives_said())
+        self.status.set_text(words)
+        if not quiet:
+            self.say(words)
+
+    def show_line(self):
+        """The line above the list, with the tab when there are more."""
+        many = len(self.tabs) > 1
+        self.label.set_text((f"Tab {self.tabs.index(self.front) + 1} of {len(self.tabs)}. " if many else "")
+                            + self.line)
+
+    def out(self):
+        if self.found:
+            self.go(self.folder.get_path(), keep=False)
+            return
+        if self.trash:
+            self.go(os.path.expanduser("~"))
+            return
+        path = self.folder.get_path()
+        if os.path.dirname(path) == path or (is_far(path) and not is_far(os.path.dirname(path) + "/")) or (
+                is_far(path) and os.path.basename(os.path.dirname(path)) == "gvfs"):
+            self.say("This is the top of the server. Alt+Home goes home." if is_far(path) else
+                     "This is the top. There is nothing further out.")
+            return
+        self.go(os.path.dirname(path), focus=path)
+
+    def back(self, forward=False):
+        come, leave = (self.after, self.before) if forward else (self.before, self.after)
+        if not come:
+            self.say("There is nothing to go " + ("forward to." if forward else "back to."))
+            return
+        here, place = "trash:///" if self.trash else self.folder.get_path(), come[-1]
+        self.go(place, focus=here, keep=False, then=lambda: (come.pop(), leave.append(here)))
+
+    def back_or_out(self):
+        """The Back button: where you were before, or else out of the
+        folder, so that it always does something."""
+        if self.before and not self.found:
+            self.back()
+        else:
+            self.out()
+
+    # ----- servers -----
+
+    def connect_to(self, file, done):
+        """Connect to the server an address is on. The question for the user
+        name and password is GTK's own window; it can keep them in the
+        keyring. done gets the folder."""
+        self.say("Connecting.")
+        operation = Gtk.MountOperation.new(self)
+
+        def finished(file, result):
+            try:
+                file.mount_enclosing_volume_finish(result)
+            except GLib.Error as e:
+                if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED) or \
+                        e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                    self.say("Not connected.")
+                    return
+                if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.ALREADY_MOUNTED):
+                    self.say(f"Couldn't connect: {e.message}")
+                    return
+            tries = [0]
+
+            def shown():
+                # The folder appears a moment after the connection is made.
+                path = file.get_path()
+                if path and os.path.exists(path):
+                    done(path)
+                    return False
+                tries[0] += 1
+                if tries[0] > 25:
+                    self.say("Connected, but the server's folder can't be shown.")
+                    return False
+                return True
+            GLib.timeout_add(200, shown)
+        file.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation, None, finished)
+
+    def new_server(self):
+        dialog = Gtk.Dialog(title="Connect to a server", transient_for=self, modal=True)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("C_onnect", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        area = dialog.get_content_area()
+        area.set_spacing(6)
+        area.set_border_width(12)
+
+        def line(text, widget):
+            label = Gtk.Label(label=text, use_underline=True, xalign=0)
+            label.set_mnemonic_widget(widget)
+            area.add(label)
+            area.add(widget)
+            return widget
+        kind = Gtk.ComboBoxText()
+        for scheme, name, _ in SERVER_KINDS:
+            kind.append(scheme, name)
+        kind.set_active(0)
+        line("_Kind of server:", kind)
+        host = line("_Address, like ftp.example.com:", Gtk.Entry(activates_default=True, width_chars=44))
+        folder = line("_Folder on it (empty: the first one):", Gtk.Entry(activates_default=True))
+        user = line("_User name (empty: you are asked):", Gtk.Entry(activates_default=True))
+        name = line("_Name for the Go menu (empty: not kept there):", Gtk.Entry(activates_default=True))
+        dialog.show_all()
+        address = None
+        while dialog.run() == Gtk.ResponseType.OK:
+            address, trouble = server_address(kind.get_active_id(), host.get_text(), folder.get_text(), user.get_text())
+            if address and urlsplit(address).scheme in NOT_PROTECTED and not self.fine_unprotected(dialog, address):
+                address = None
+                continue
+            if address:
+                break
+            dialog.get_accessible().emit("announcement", trouble)
+            host.grab_focus()
+        kept = " ".join(name.get_text().split())
+        dialog.destroy()
+        if not address:
+            return
+
+        def there():
+            if kept:
+                servers = [x for x in load_servers() if x[0] != kept]
+                try:
+                    save_servers([*servers, (kept, address)])
+                except OSError as e:
+                    self.say(f"It couldn't be kept in the Go menu: {e.strerror}.")
+        self.go(address, then=there)
+
+    def fine_unprotected(self, parent, address):
+        kind = urlsplit(address).scheme
+        dialog = Gtk.MessageDialog(
+            transient_for=parent, modal=True, title="Not protected", message_type=Gtk.MessageType.WARNING,
+            text=f"{NOT_PROTECTED[kind]} sends your password and your files so that others on the way can "
+                 "read them. If the server has the protected kind, choose that one. Connect all the same?")
+        dialog.add_button("_Go back", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Connect", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        answer = dialog.run()
+        dialog.destroy()
+        return answer == Gtk.ResponseType.OK
+
+    def server_mount(self):
+        path = self.folder.get_path()
+        if self.trash or not path or not is_far(path):
+            return None
+        try:
+            return self.folder.find_enclosing_mount(None)
+        except GLib.Error:
+            return None
+
+    def disconnect_server(self):
+        mount = self.server_mount()
+        if mount is None:
+            self.say("This folder is not on a server.")
+            return
+        name = mount.get_name()
+
+        def done(mount, result):
+            try:
+                mount.unmount_with_operation_finish(result)
+                self.say(f"Disconnected from {name}.")
+            except GLib.Error as e:
+                self.say(f"Couldn't disconnect: {e.message}")
+        self.go(os.path.expanduser("~"), quiet=True, then=lambda: mount.unmount_with_operation(
+            Gio.MountUnmountFlags.NONE, Gtk.MountOperation.new(self), None, done))
+
+    def server_lines(self):
+        servers = load_servers()
+        lines = [("_Connect to a server...", self.new_server)]
+        lines += [("_Disconnect from this one", self.disconnect_server)] if self.server_mount() else []
+        lines += [None] if servers else []
+        lines += [(name.replace("_", "__"), lambda a=address: self.go(a)) for name, address in servers]
+        if servers:
+            lines += [None, ("_Take one off this list", [
+                (name.replace("_", "__"), lambda n=name: self.forget_server(n)) for name, _ in servers])]
+        return with_letters(lines)
+
+    def forget_server(self, name):
+        save_servers([x for x in load_servers() if x[0] != name])
+        self.fill_go()
+        self.say(f"{name} is off the list.")
+
+    def to_trash(self):
+        """A server has no trash: there, deleting is for good, so it asks."""
+        files = self.files()
+        if not files or not is_far(files[0][1]):
+            super().to_trash()
+            return
+        what = files[0][0] if len(files) == 1 else things(len(files))
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, title="Delete from the server", message_type=Gtk.MessageType.WARNING,
+            text=f"Delete {what} from the server? A server has no trash, so this can't be undone.")
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Delete", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            self.say("Nothing was deleted.")
+            return
+        self.say(f"Deleting {what}.")
+
+        def work():
+            trouble = None
+            for name, path in files:
+                try:
+                    remove_one(path)
+                except OSError as e:
+                    trouble = trouble or f"Couldn't delete {name}: {why(e)}."
+
+            def done():
+                self.picked.clear()
+                self.fill()
+                self.say(trouble or f"Deleted {what}.")
+                return False
+            GLib.idle_add(done)
+        threading.Thread(target=work, daemon=True).start()
+
+    # ----- searching -----
+
+    def search(self):
+        if self.trash:
+            self.not_here()
+            return
+        text = self.ask_name("Find files", f"Part of the _name, in {self.name()} and the folders in it:", "", "_Find")
+        if not text:
+            return
+        self.asked += 1
+        mine, place = self.asked, self.folder.get_path()
+        words = text.lower().split()
+        self.say("Searching. Escape stops it.")
+        ticks = GLib.timeout_add_seconds(8, lambda: mine == self.asked and (self.say("Still searching.") or True))
+
+        def done(rows):
+            if mine != self.asked:
+                return False
+            self.asked += 1        # the ticking stops
+            GLib.source_remove(ticks)
+            if not rows:
+                self.say(f"Nothing with {text} in its name was found.")
+                return False
+            self.found = (text, rows)
+            self.picked.clear()
+            self.view.get_selection().unselect_all()
+            self.show_rows(rows)
+            self.view.set_cursor(Gtk.TreePath(0), None, False)
+            self.show_found()
+            return False
+        threading.Thread(target=lambda: GLib.idle_add(
+            done, find_in(place, words, self.hidden, lambda: mine == self.asked)), daemon=True).start()
+        self.searching = mine
+
+    def show_found(self, quiet=False):
+        text = self.found[0]
+        self.heading(f"Found {text}", f"Found {text} in {self.folder.get_path()}. "
+                     "Backspace goes back to the folder.", quiet)
+
+    def go_where_it_is(self):
+        file = self.file()
+        if file:
+            self.go(os.path.dirname(file[1]), focus=file[1])
+
+    def drives_changed(self, *_):
+        """A drive came or went: if this folder was on it, go home."""
+        path = self.folder.get_path()
+        self.fill_go()
+        if not self.trash and path and not os.path.isdir(path):
+            self.go(os.path.expanduser("~"))
+
+    def type_place(self):
+        dialog = Gtk.Dialog(title="Go to a folder", transient_for=self, modal=True)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Go", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        label = Gtk.Label(label="_Folder, like ~/Music:", use_underline=True, xalign=0)
+        entry = Gtk.Entry(text="" if self.trash else self.folder.get_path(), activates_default=True, width_chars=50)
+        label.set_mnemonic_widget(entry)
+        area = dialog.get_content_area()
+        area.set_spacing(6)
+        area.set_border_width(12)
+        area.add(label)
+        area.add(entry)
+        dialog.show_all()
+        answer, text = dialog.run(), entry.get_text().strip()
+        dialog.destroy()
+        if answer == Gtk.ResponseType.OK and text:
+            self.go(text)
+
+    def open(self):
+        row = self.selected()
+        if not row:
+            return
+        if row[1].startswith(TRASHED):
+            self.put_back()
+        elif os.path.isdir(row[1]):
+            if load_settings().get("each_window"):
+                self.another(row[1])
+            else:
+                self.go(row[1])
+        else:
+            super().open()
+
+    # ----- windows and tabs -----
+
+    def place_here(self):
+        return "trash:///" if self.trash else self.folder.get_path()
+
+    def folder_here(self):
+        """The folder on the line, or else the one that is shown."""
+        row = self.selected()
+        if row and not self.trash and os.path.isdir(row[1]):
+            return row[1]
+        return self.place_here()
+
+    def fitting(self, path):
+        if not os.path.isdir(path):
+            return super().fitting(path)
+        return [("Open in a _separate window", lambda: self.another(path), Gdk.KEY_Return,
+                 Gdk.ModifierType.CONTROL_MASK),
+                ("Open in anothe_r tab", lambda: self.new_tab(path), Gdk.KEY_Return,
+                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK), *super().fitting(path)]
+
+    def each_window(self):
+        """The switch in the View menu: every folder in a window of its own."""
+        want = not load_settings().get("each_window")
+        try:
+            save_setting("each_window", want)
+        except OSError as e:
+            self.say(f"That can't be kept: {e.strerror}.")
+            return
+        self.say("Each folder opens in a window of its own." if want else
+                 "Folders open in the same window.")
+
+    def show_tab(self, tab, closing=False):
+        """Bring a tab to the front, a new one too. Nothing changes until its
+        folder is there: one that can't be read leaves you where you are."""
+        leaving, row = self.front, self.selected()
+        leaving.place = self.place_here()
+        leaving.on, leaving.found = row[1] if row else None, self.found
+
+        def there():
+            if tab not in self.tabs:
+                self.tabs.insert(self.tabs.index(leaving) + 1, tab)
+            if closing:
+                self.tabs.remove(leaving)
+            self.front, self.before, self.after = tab, tab.before, tab.after
+            if tab.found:
+                self.found = tab.found
+                self.fill()
+                self.go_to(tab.on)
+                self.show_found(quiet=True)
+            self.show_line()
+            name = f"found {tab.found[0]}" if tab.found else self.name()
+            self.say(("Tab closed. " if closing else "") + (
+                f"Tab {self.tabs.index(tab) + 1} of {len(self.tabs)}, {name}." if len(self.tabs) > 1 else
+                f"{name[0].upper()}{name[1:]}."))
+
+        def home():
+            tab.place, tab.on, tab.found = os.path.expanduser("~"), None, None
+            self.show_tab(tab, closing)
+        # A tab whose folder is gone (a drive was taken out) goes home.
+        known = tab in self.tabs and tab.place != os.path.expanduser("~")
+        self.go(tab.place, focus=tab.on, quiet=True, keep=False, then=there, otherwise=home if known else None)
+
+    def new_tab(self, place=None):
+        self.show_tab(Tab(place or self.folder_here()))
+
+    def turn_tab(self, step):
+        if len(self.tabs) < 2:
+            self.say("There is only this one tab. Control+T makes another.")
+            return
+        self.show_tab(self.tabs[(self.tabs.index(self.front) + step) % len(self.tabs)])
+
+    def close_tab(self):
+        """Control+W: this tab, and with the last one the window."""
+        if len(self.tabs) < 2:
+            self.close()
+            return
+        at = self.tabs.index(self.front)
+        self.show_tab(self.tabs[at + 1 if at + 1 < len(self.tabs) else at - 1], closing=True)
+
+    # ----- the list -----
+
+    def fill(self):
+        if self.found:
+            self.filling = 0
+            self.show_rows([row for row in self.found[1] if os.path.lexists(row[1])])
+            return False
+        if not self.trash and is_slow(self.folder.get_path()):
+            self.filling = 0
+            self.read_far(self.folder.get_path(), self.show_rows,
+                          lambda why_not: self.say(f"Couldn't read the folder: {why_not}"))
+            return False
+        if not self.trash:
+            return super().fill()
+        self.filling = 0
+        keep = self.selected()
+        model, it = self.view.get_selection().get_selected()
+        was_at = model.get_path(it).get_indices()[0] if it else 0
+        rows = []
+        try:
+            for info in self.folder.enumerate_children(
+                    "standard::name,standard::display-name,trash::orig-path,trash::deletion-date",
+                    Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None):
+                old = info.get_attribute_byte_string("trash::orig-path") or ""
+                folder = os.path.basename(os.path.dirname(old))
+                name = os.path.basename(old) or info.get_display_name()
+                rows.append((info.get_attribute_string("trash::deletion-date") or "",
+                             name + (f", from {folder}" if folder else ""),
+                             TRASHED + self.folder.get_child(info.get_name()).get_uri()))
+        except GLib.Error as e:
+            self.status.set_text(f"The trash can't be read: {e.message}")
+        rows.sort(key=lambda r: r[0], reverse=True)       # the newest first
+        self.store.clear()
+        self.picked &= {what for _, _, what in rows}
+        for _, name, what in rows:
+            self.store.append((name + PICKED if what in self.picked else name, what))
+        place = next((n for n, row in enumerate(self.store) if keep and row[1] == keep[1]),
+                     min(was_at, len(self.store) - 1))
+        if len(self.store):
+            self.view.set_cursor(Gtk.TreePath(place), None, False)
+        return False
+
+    def put_back(self):
+        """Things in the trash go where they were. What is there by now
+        stays; the one from the trash then gets a name of its own."""
+        back, trouble = [], None
+        for name, what in self.files():
+            item = Gio.File.new_for_uri(what[len(TRASHED):])
+            try:
+                old = item.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                                      None).get_attribute_byte_string("trash::orig-path")
+                folder = os.path.dirname(old)
+                os.makedirs(folder, exist_ok=True)
+                target = free_name(folder, os.path.basename(old))
+                item.move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None)
+                back.append((os.path.basename(target), os.path.basename(folder)))
+                self.picked.discard(what)
+            except (GLib.Error, OSError, TypeError) as e:
+                trouble = trouble or f"Couldn't put back {name}: {why(e)}."
+        self.fill()
+        said = "" if not back else f"Put back {back[0][0]} in {back[0][1]}." if len(back) == 1 else \
+            f"Put back {things(len(back))}."
+        self.say(" ".join(t for t in (said, trouble) if t))
+
+    def delete_for_good(self):
+        files = self.files()
+        if not files:
+            return
+        what = files[0][0] if len(files) == 1 else things(len(files))
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, title="Delete for good",
+                                   message_type=Gtk.MessageType.WARNING,
+                                   text=f"Delete {what} for good? This can't be undone.")
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Delete", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            self.say("Nothing was deleted.")
+            return
+        trouble = None
+        for name, item in files:
+            try:
+                Gio.File.new_for_uri(item[len(TRASHED):]).delete(None)
+                self.picked.discard(item)
+            except GLib.Error as e:
+                trouble = trouble or f"Couldn't delete {name}: {e.message}"
+        self.fill()
+        self.say(trouble or f"Deleted {what}.")
+
+    def file(self):
+        row = self.selected()
+        return row or None
+
+    def not_here(self, *_):
+        self.say("That can't be done in the trash. Put it back first.")
+
+    # ----- menus and keys -----
+
+    def build_menu(self, row, event):
+        if not self.trash:
+            return super().build_menu(row, event)
+        n = len(self.picked)
+        entries = []
+        if row:
+            entries = [(f"_Put back {things(n)}" if n else "_Put back where it was", self.put_back),
+                       (f"_Delete {things(n)} for good..." if n else "_Delete for good...", self.delete_for_good,
+                        Gdk.KEY_Delete, 0)]
+        entries += [None, ("Empt_y Trash...", self.empty_trash)] if len(self.store) else []
+        entries += [("_Read the trash again", self.fill, Gdk.KEY_F5, 0), ("_Home folder", self.home),
+                    ("Places and dri_ves", self.place_lines())]
+        return self.fill_menu(Gtk.Menu(), entries)
+
+    def home(self):
+        self.go(os.path.expanduser("~"))
+
+    def own_lines(self):
+        if self.found:
+            return [] if self.picked else [("_Jump to the folder it is in", self.go_where_it_is)]
+        return [("Out o_f this folder", self.out, Gdk.KEY_BackSpace, 0),
+                ("Places and dri_ves", self.place_lines())] if not self.picked else []
+
+    def drive_lines(self):
+        """The drives for the menus: the ones that are ready, with their
+        room, the ones that are not open yet, and how to unplug them."""
+        lines, unplug = [], []
+        for name, what in self.drive_rows():
+            mount = self.mounts[what[len(DRIVE):]]
+            path = mount.get_root().get_path()
+            if not path:
+                continue
+            try:
+                room = f", {size_words(shutil.disk_usage(path).free)} free"
+            except OSError:
+                room = ""
+            lines.append((name.replace("_", "__") + room, lambda p=path: self.go(p)))
+            if unpluggable(mount):
+                unplug.append((f"Safely remove {mount.get_name().replace('_', '__')}",
+                               lambda m=mount: self.unplug(m)))
+        for volume in self.volumes.get_volumes() if self.volumes else []:
+            if volume.get_mount() is None and volume.can_mount():
+                lines.append((volume.get_name().replace("_", "__") + ", drive, not open yet",
+                              lambda v=volume: self.open_drive(v)))
+        return lines or [("No drives are plugged in", lambda: self.say("No drives are plugged in."))], unplug
+
+    def open_drive(self, volume):
+        """Open a drive that is there but not in use yet, and go to it."""
+        name = volume.get_name()
+        self.say(f"Opening {name}.")
+
+        def done(volume, result):
+            try:
+                volume.mount_finish(result)
+            except GLib.Error as e:
+                if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.ALREADY_MOUNTED):
+                    self.say(f"{name} can't be opened." if e.matches(
+                        Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED) else
+                        f"{name} can't be opened: {e.message}")
+                    return
+            mount = volume.get_mount()
+            path = mount.get_root().get_path() if mount else None
+            if path:
+                self.go(path)
+        volume.mount(Gio.MountMountFlags.NONE, Gtk.MountOperation.new(self), None, done)
+
+    def unplug(self, mount):
+        """Safely remove a drive, from wherever you are: this window leaves
+        it first, or it would be in use."""
+        root = mount.get_root().get_path()
+        here = self.place_here()
+        if root and (here == root or here.startswith(root + "/")):
+            self.go(os.path.expanduser("~"), quiet=True, then=lambda: self.safely_remove(mount))
+        else:
+            self.safely_remove(mount)
+
+    def place_lines(self):
+        """Everywhere to go to, drives first: the Places button, and a line
+        of the Menu key's menu."""
+        drives, unplug = self.drive_lines()
+        servers = [(name.replace("_", "__") + ", server", lambda a=address: self.go(a))
+                   for name, address in load_servers()]
+        folders = [(name, lambda p=place: self.go(p)) for name, place in self.places(False)]
+        return with_letters([*drives, *unplug, None, *folders, None, *servers,
+                             ("Co_nnect to a server...", self.new_server)])
+
+    def menu_keys(self, _win, event):
+        """Alt+P and Alt+M, before the buttons with those letters get them:
+        a button acts a quarter of a second later, and a menu it opens then
+        doesn't get the keyboard, so its letters did nothing."""
+        held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                              | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK)
+        action = {"p": self.places_menu, "m": self.menu}.get((Gdk.keyval_name(event.keyval) or "").lower())
+        if held != Gdk.ModifierType.MOD1_MASK or not action:
+            return False
+        action()
+        return True
+
+    def places_menu(self):
+        menu = self.fill_menu(Gtk.Menu(), self.place_lines())
+        menu.show_all()
+        menu.attach_to_widget(self.view)
+        menu.popup_at_widget(self.view, Gdk.Gravity.CENTER, Gdk.Gravity.CENTER, None)
+        menu.select_first(False)
+
+    def drives_said(self):
+        """For the home folder, where nothing else says that a drive is
+        plugged in: " Drive: STICK. ..."."""
+        names = [name.rsplit(", ", 1)[0] for name, _ in self.drive_rows()]
+        if self.trash or not names or self.folder.get_path() != os.path.expanduser("~"):
+            return ""
+        return f" {'Drive' if len(names) == 1 else 'Drives'}: {', '.join(names)}. Alt+P goes there."
+
+    def places(self, drives=True):
+        """The Go menu: [(name, place)]."""
+        out = [("_Home folder", os.path.expanduser("~")), ("_Desktop", desktop_folder())]
+        for name, kind in (("Do_cuments", "DOCUMENTS"), ("Down_loads", "DOWNLOAD"), ("_Music", "MUSIC"),
+                           ("_Pictures", "PICTURES"), ("_Videos", "VIDEOS")):
+            path = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + kind))
+            if path and os.path.isdir(path) and path != os.path.expanduser("~"):
+                out.append((name, path))
+        out.append(("_Trash", "trash:///"))
+        for name, what in self.drive_rows() if drives else []:
+            path = Gio.File.new_for_uri(what[len(DRIVE):]).get_path()
+            if path:
+                out.append((name.rsplit(", ", 1)[0], path))
+        return out + [("_Whole computer", "/")]
+
+    def build_bar(self):
+        control, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        menus = (
+            ("_File", [("_Open", self.open),
+                       ("Open in a _separate window", lambda: self.another(self.folder_here()), Gdk.KEY_Return, control),
+                       ("Open in anothe_r tab", self.new_tab, Gdk.KEY_Return, control | shift), None,
+                       ("New _window", self.another, Gdk.KEY_n, control),
+                       ("New ta_b", lambda: self.new_tab(self.place_here()),
+                        Gdk.KEY_t, control),
+                       ("New _folder...", self.new_folder, Gdk.KEY_n, control | shift),
+                       ("New _text document...", self.new_text), None,
+                       ("_Close this tab, or the window", self.close_tab, Gdk.KEY_w, control)]),
+            ("_Edit", [("Cu_t", self.cut, Gdk.KEY_x, control), ("_Copy", self.copy, Gdk.KEY_c, control),
+                       ("_Paste", self.paste, Gdk.KEY_v, control), None,
+                       ("P_ick this one, or let go", self.pick, Gdk.KEY_space, 0),
+                       ("Pick _all", self.pick_all, Gdk.KEY_a, control),
+                       ("_Find files by name...", self.search, Gdk.KEY_f, control),
+                       ("_Let go of all", lambda: self.pick_all(False), Gdk.KEY_Escape, 0), None,
+                       ("Pr_eferences...", self.preferences, Gdk.KEY_comma, control)]),
+            ("_Go", None),
+            ("_View", [("Show or leave out _hidden files", self.show_hidden, Gdk.KEY_h, control),
+                       *[("Sort by " + label.replace("_", "").lower(), lambda s=sort: self.sort_by(s))
+                         for sort, label in SORTS],
+                       ("_Folders before files, or mixed", self.mix_folders), None,
+                       ("Ne_xt tab", lambda: self.turn_tab(1), Gdk.KEY_Tab, control),
+                       ("_Previous tab", lambda: self.turn_tab(-1), Gdk.KEY_Tab, control | shift),
+                       ("Each folder in a window of its _own, or not", self.each_window), None,
+                       ("_Read the folder again", self.again, Gdk.KEY_F5, 0)]),
+            ("_Help", [("_Keyboard help", lambda: self.show_text("Keyboard help", FILES_HELP), Gdk.KEY_F1, 0)]))
+        for title, entries in menus:
+            top = Gtk.MenuItem(label=title, use_underline=True)
+            menu = Gtk.Menu()
+            top.set_submenu(menu)
+            self.bar.append(top)
+            if entries is None:
+                self.go_menu = menu
+                self.fill_go()
+            else:
+                self.fill_menu(menu, with_letters(entries)).show_all()
+
+    def fill_go(self):
+        """The Go menu, made anew when a drive or a server comes or goes."""
+        menu = self.go_menu
+        if menu.get_mapped():
+            GLib.timeout_add(500, lambda: self.fill_go() and False)
+            return
+        for child in menu.get_children():
+            menu.remove(child)
+        alt = Gdk.ModifierType.MOD1_MASK
+        entries = [("O_ut of this folder", self.out, Gdk.KEY_BackSpace, 0),
+                   ("_Back", self.back, Gdk.KEY_Left, alt),
+                   ("_Forward", lambda: self.back(True), Gdk.KEY_Right, alt),
+                   ("T_ype the folder...", self.type_place, Gdk.KEY_l, Gdk.ModifierType.CONTROL_MASK),
+                   ("_Servers", self.server_lines()), None]
+        entries += [(name, lambda p=place: self.go(p)) for name, place in self.places()]
+        self.fill_menu(menu, with_letters(entries))
+        menu.show_all()
+
+    def preferences(self):
+        """What Sona Files and the Desktop do, in one window. Each choice
+        counts at once, and is kept."""
+        dialog = Gtk.Dialog(title="Preferences", transient_for=self, modal=True)
+        dialog.add_button("_Close", Gtk.ResponseType.CLOSE)
+        area = dialog.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(12)
+        label = Gtk.Label(label="_Sort by:", use_underline=True, xalign=0)
+        order = Gtk.ComboBoxText()
+        for sort, name in SORTS:
+            order.append(sort, name.replace("_", ""))
+        order.set_active_id(self.sort)
+        order.connect("changed", lambda box: self.sort_by(box.get_active_id()))
+        label.set_mnemonic_widget(order)
+        area.add(label)
+        area.add(order)
+        label = Gtk.Label(label="Start _in:", use_underline=True, xalign=0)
+        start = Gtk.ComboBoxText()
+        label.set_mnemonic_widget(start)
+        home = os.path.expanduser("~")
+
+        def fill_starts():
+            """The usual folders, the last one, and one of the person's own."""
+            start.remove_all()
+            usual = [(name.replace("_", ""), place) for name, place in self.places(False)
+                     if os.path.isabs(place) and place != "/"]
+            for name, place in usual:
+                start.append("home" if place == home else place, name)
+            start.append("last", "The last folder I was in")
+            now = load_settings().get("start") or "home"
+            if now not in ("home", "last") and now not in [place for _, place in usual]:
+                start.append(now, f"{os.path.basename(now) or now}, {now}")
+            start.set_active_id(now)
+
+        def started(box):
+            picked = box.get_active_id()
+            if picked and picked != (load_settings().get("start") or "home"):
+                try:
+                    save_setting("start", picked)
+                except OSError as e:
+                    self.say(f"That can't be kept: {e.strerror}.")
+
+        def pick_own(_button):
+            chooser = Gtk.FileChooserDialog(title="Pick the folder to start in", transient_for=dialog, modal=True,
+                                            action=Gtk.FileChooserAction.SELECT_FOLDER)
+            chooser.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            chooser.add_button("_Start in this folder", Gtk.ResponseType.OK)
+            chooser.set_default_response(Gtk.ResponseType.OK)
+            chooser.set_current_folder(home if self.trash else self.folder.get_path())
+            answer, chosen = chooser.run(), chooser.get_filename()
+            chooser.destroy()
+            if answer == Gtk.ResponseType.OK and chosen:
+                try:
+                    save_setting("start", "home" if chosen == home else chosen)
+                except OSError as e:
+                    self.say(f"That can't be kept: {e.strerror}.")
+                    return
+                fill_starts()
+                self.say(f"Sona Files starts in {os.path.basename(chosen) or chosen}.")
+            start.grab_focus()
+        fill_starts()
+        start.connect("changed", started)
+        own = Gtk.Button(label="_Pick my own folder...", use_underline=True)
+        own.connect("clicked", pick_own)
+        area.add(label)
+        area.add(start)
+        area.add(own)
+        for text, now, change in (
+                ("_Folders before files", folders_first(), self.mix_folders),
+                ("Open each folder in a _window of its own", bool(load_settings().get("each_window")),
+                 self.each_window)):
+            check = Gtk.CheckButton(label=text, use_underline=True, active=now)
+            check.connect("toggled", lambda _c, do=change: do())
+            area.add(check)
+        dialog.show_all()
+        order.grab_focus()
+        dialog.run()
+        dialog.destroy()
+
+    def show_hidden(self):
+        self.hidden = not self.hidden
+        self.fill()
+        self.say("Hidden files are shown." if self.hidden else "Hidden files are left out.")
+
+    def again(self):
+        self.fill()
+        self.say(f"Read again: {things(len(self.store))}.")
+
+    def another(self, place=None):
+        new = Files(self.get_application(), place or self.place_here())
+        new.present_now()
+
+    def present_now(self):
+        self.show_all()
+        to_front(self)
+        self.view.grab_focus()
+        drives = "" if self.found else self.drives_said()
+        if drives:
+            # After the screen reader has read the window itself.
+            GLib.timeout_add(1500, lambda: self.say(drives.strip()) and False)
+
+    def key(self, view, event):
+        name = Gdk.keyval_name(event.keyval)
+        held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                              | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK)
+        control, alt, shift = (Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.MOD1_MASK,
+                               Gdk.ModifierType.SHIFT_MASK)
+        mine = {("BackSpace", 0): self.out, ("Up", alt): self.out, ("Left", alt): self.back,
+                ("Right", alt): lambda: self.back(True), ("Home", alt): self.home,
+                ("l", control): self.type_place, ("h", control): self.show_hidden,
+                ("n", control): self.another, ("w", control): self.close_tab, ("F5", 0): self.again,
+                ("Return", control): lambda: self.another(self.folder_here()),
+                ("KP_Enter", control): lambda: self.another(self.folder_here()),
+                ("Return", control | shift): self.new_tab, ("KP_Enter", control | shift): self.new_tab,
+                ("t", control): lambda: self.new_tab(self.place_here()),
+                ("Tab", control): lambda: self.turn_tab(1), ("Page_Down", control): lambda: self.turn_tab(1),
+                ("ISO_Left_Tab", control | shift): lambda: self.turn_tab(-1),
+                ("Page_Up", control): lambda: self.turn_tab(-1),
+                ("f", control): self.search, ("comma", control): self.preferences,
+                ("F1", 0): lambda: self.show_text("Keyboard help", FILES_HELP)}
+        action = mine.get((name.lower() if len(name) == 1 else name, int(held)))
+        if action:
+            action()
+            return True
+        if name == "Escape" and not held and not self.picked:
+            if self.searching and self.searching == self.asked:
+                self.asked += 1
+                self.say("The search is stopped.")
+                return True
+            if self.found:
+                self.out()
+                return True
+        if self.trash:
+            if name in ("Delete", "KP_Delete") and not held:
+                self.delete_for_good()
+                return True
+            if name == "F2" or (held == alt and name in ("Return", "KP_Enter")) or (
+                    held and name.lower() in ("c", "x", "v", "n")):
+                self.not_here()
+                return True
+        return super().key(view, event)
+
+
+def alt_opens_menus(win):
+    """Alt pressed and let go, with no other key in between, opens the menu
+    bar of win at its first menu, as F10 does and as on Windows. Alt with a
+    letter, Alt+Tab, and Alt as part of a screen reader's own command do not.
+    (F10 stays. The same few lines are in Sona's other programs.)"""
+    alone = [False]
+    others = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+              | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK
+              | Gdk.ModifierType.MOD4_MASK)
+
+    def f10(time_now):
+        ev = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        ev.key.window = win.get_window()
+        ev.key.keyval = Gdk.KEY_F10
+        ev.key.send_event = True
+        ev.key.time = time_now
+        ev.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
+        win.emit("key-press-event", ev)
+
+    def see(_win, event):
+        kind = event.type
+        if kind == Gdk.EventType.KEY_PRESS:
+            alone[0] = (event.key.keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R)
+                        and not event.key.state & others)
+        elif kind == Gdk.EventType.KEY_RELEASE:
+            opens = alone[0] and event.key.keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R)
+            alone[0] = False
+            if opens:
+                f10(event.key.time)
+                return True
+        elif kind in (Gdk.EventType.FOCUS_CHANGE, Gdk.EventType.GRAB_BROKEN):
+            alone[0] = False
+        return False
+    win.connect("event", see)
+
+
+SHOW_ITEMS = """<node><interface name="org.freedesktop.FileManager1">
+<method name="ShowFolders"><arg type="as" direction="in"/><arg type="s" direction="in"/></method>
+<method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/></method>
+<method name="ShowItemProperties"><arg type="as" direction="in"/><arg type="s" direction="in"/></method>
+</interface></node>"""
+
+
+def show_in_folder(app):
+    """Answer "Show in folder" of web browsers and other programs: they ask
+    whoever has this name on the session's bus (org.freedesktop.FileManager1).
+    A file is shown in its folder, with the keyboard on it."""
+    bus = app.get_dbus_connection()
+    if bus is None:
+        return
+
+    def asked(_bus, _sender, _path, _interface, method, values, call):
+        call.return_value(None)        # at once: the program waits for it
+        done = set()
+        for uri in values.unpack()[0]:
+            file = Gio.File.new_for_uri(uri)
+            path = file.get_path()
+            if method == "ShowFolders" or not path:
+                open_window(app, file)
+                continue
+            folder = os.path.dirname(path)
+            if folder in done and method == "ShowItems":
+                continue        # several files of one folder: one window
+            done.add(folder)
+            window = open_window(app, file, inside=False)
+            if method == "ShowItemProperties" and window.selected():
+                GLib.idle_add(lambda w=window: w.properties() and False)
+    node = Gio.DBusNodeInfo.new_for_xml(SHOW_ITEMS)
+    bus.register_object("/org/freedesktop/FileManager1", node.interfaces[0], asked, None, None)
+    Gio.bus_own_name_on_connection(bus, "org.freedesktop.FileManager1", Gio.BusNameOwnerFlags.NONE, None, None)
+
+
+def open_window(app, file, inside=True):
+    """A window for a folder, or for the folder a file is in, on that file
+    (inside=False: on a folder too, instead of in it)."""
+    path = file.get_path()
+    scheme = file.get_uri_scheme()
+    if scheme in ("computer", "network"):
+        # Pages other file managers have: here they are the whole computer,
+        # and the window for connecting to a server.
+        window = Files(app, "/" if scheme == "computer" else None)
+        window.present_now()
+        if scheme == "network":
+            GLib.idle_add(lambda: window.new_server() and False)
+        return window
+    into = not path or (inside and os.path.isdir(path))
+    window = Files(app, file.get_uri() if not path else path if into else os.path.dirname(path))
+    if not into:
+        window.go_to(path)
+    window.present_now()
+    return window
+
+
+def run_files(places):
+    """sona-files: a window for each folder asked for. Asked again while it
+    runs, the one that runs opens the new window, so it comes at once."""
+    app = Gtk.Application(application_id="org.sona.Files", flags=Gio.ApplicationFlags.HANDLES_OPEN)
+
+    def opened(app, files, _count, _hint):
+        for file in files:
+            open_window(app, file)
+
+    app.connect("startup", show_in_folder)
+    app.connect("activate", lambda app: Files(app).present_now())
+    app.connect("open", opened)
+    return app.run(["sona-files", *places])
 
 
 # What "sona-desktop open" opens: the kind of link a program is chosen
@@ -1749,8 +3322,8 @@ def make_run_window(app):
 
 
 def watch_drives():
-    """sona-desktop drives, for MATE: only the drive notices, with no Desktop window
-    and nothing made ready (MATE's file manager does that). Drives that are
+    """sona-desktop drives, for KDE: only the drive notices, with no Desktop window
+    and nothing made ready (KDE does that). Drives that are
     there already at log in are not said."""
     volumes = Gio.VolumeMonitor.get()
     known = set()
@@ -1790,11 +3363,18 @@ def watch_drives():
 def main():
     if sys.argv[1:2] == ["drives"]:
         return watch_drives()
+    if sys.argv[1:2] == ["start-button"] and sys.argv[2:] in (["on"], ["off"]):
+        return set_start_button(sys.argv[2] == "on")
     if sys.argv[1:2] == ["run"]:
         return run_window()
     if sys.argv[1:2] == ["open"] and len(sys.argv) == 3 and \
             sys.argv[2] in ("email", "web", "home"):
         return open_kind(sys.argv[2])
+    if sys.argv[1:2] == ["files"]:
+        GLib.set_prgname("sona-files")
+        Gdk.set_program_class("sona-files")     # the window's class, as its menu entry says
+        GLib.set_application_name("Files")
+        return run_files(sys.argv[2:])
     if sys.argv[1:]:
         print(__doc__)
         return 2
