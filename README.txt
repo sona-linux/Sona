@@ -1263,6 +1263,15 @@ sessions has "Sona desktop" and "MATE" too.
   menu. FTP without protection sends your password so that others on the
   way can read it; Sona Files says so and asks first. A server has no
   trash: deleting there is for good, and it asks.
+  A folder on a server, or of a cloud account, can take a while to come.
+  Sona Files then says "Still reading." now and then. Until the folder is
+  there, you are still in the list you came from: you can go on working in
+  it, or go somewhere else, with Alt+Home for example. A key pressed in the
+  very moment that the folder opens isn't done, so that it can't hit the
+  wrong file. Files says the name of the folder again instead. When you
+  delete, rename or make something in a cloud account, Files waits until the
+  service has done it. After 5 seconds it says so, and after a minute without
+  an answer you can go on. It may still be done later: Files says so then.
 - Sona Files is the file manager: folders open in it, and "Show in
   folder" in a web browser does too. Another file manager can be chosen
   in Sona Manager, Default Programs, Files and folders. Caja, MATE's file

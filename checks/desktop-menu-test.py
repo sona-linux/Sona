@@ -72,8 +72,8 @@ if INSIDE:
     sd.Desktop.build_menu = build_menu
     real_fill = sd.Desktop.fill
 
-    def fill(self):
-        real_fill(self)
+    def fill(self, *args):
+        real_fill(self, *args)
         report.write("rows " + json.dumps([row[0] for row in self.store]) + "\n")
         return False
     sd.Desktop.fill = fill
@@ -236,8 +236,8 @@ try:
         [XVFB, "-displayfd", str(write_fd), "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
         pass_fds=(write_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     os.close(write_fd)
-    number = os.read(read_fd, 32).decode().strip()
-    os.close(read_fd)
+    with os.fdopen(read_fd) as f:       # the whole line: if this end is closed before, Xvfb ends
+        number = f.readline().strip()
     assert number.isdigit() and (number != "0" or os.environ.get("NIX_BUILD_TOP")), number
     X = {"DISPLAY": f":{number}"}
 

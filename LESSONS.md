@@ -116,6 +116,13 @@ means a free hidden display number such as :91 or :93, never :0.
   The System Tray changes the volume with Left and Right Arrow, which
   Linda leaves to the window; AGENTS.md, Keys, says what to do when a list
   needs letters of its own.
+- Linda looks for the line by itself then, and if no line has the keyboard
+  any more, it sends the character on. Meanwhile the next key may have
+  arrived. A letter and F2, typed 150 thousandths of a second apart right
+  after a window had opened, went wrong in 33 of 40 tries in an ordinary
+  folder of Sona Files (January 1, 2027): F2 was done first. So let a test
+  with Linda wait a moment after a letter, and try the same on main before you
+  look for the fault in your change.
 - A menu that a GTK 3 program makes itself (Gtk.Menu) can open in silence.
   Sona Telegram's main menu did, with Orca on Fedora (December 25, 2026):
   nothing was said for its first entry nor for the second, and from the
@@ -693,6 +700,25 @@ The rule is in ai-rules/on-a-sona-computer.md. This is how to do it.
   player stops, or its files stay open. AAC sound, which most videos
   have, needs gst-libav; without it the pipeline ends as if it had played,
   so tell "it ended" from "it can't be played".
+- GTK 3's list (Gtk.TreeView) does nothing with Enter and the arrow keys
+  while its window doesn't have the keyboard for GTK: right after a menu was
+  closed, and when another window is in front. The program's own keys still
+  work there. So "Down, Delete", typed quickly, deleted the line before. Do
+  those keys yourself when view.has_focus() says no (move_line in
+  sona-desktop).
+- Keys come quicker than GTK is done. A dialog's default button works a
+  quarter of a second after Enter, Escape and close() a moment later. A key
+  typed until then is lost, or it still works in the old window.
+  wait_for_contents runs the main loop, so what was true before it may not
+  be true after it. Gtk.grab_get_current() speaks for all windows of the
+  program. And event.is_modifier is always 0 in Python.
+- Type random keys, once slowly and once quickly: both have to end in the
+  same place, with the same files. In Sona Files that found what reviews and
+  more than 250 checks had not. Prove first that it can find a fault: run it
+  on a state that has one.
+- A window class of your own inherits every name of Gtk.Window. A helper
+  that was called move() hid GTK's, and the Desktop, which goes to its place
+  with that one, didn't start. Compare new names with dir(Gtk.Window).
 
 
 - A program made with Qt (the installer is one) has faults of its own:
@@ -2271,6 +2297,28 @@ a virtual machine.
   stopped the person's running Dropbox that way. Read a packaged start
   script before you run it in a test. sync-desk/package.nix changes the
   line, so that only the Dropbox of the same home folder is stopped.
+- Sona Files reads a folder that can take long (on a server, in a cloud
+  account) in the background: is_slow and read_far in sona-desktop. What is
+  typed meanwhile is for the folder that comes, not for the list that is
+  still there, so it waits (hold_back, hand_on). When it is said that it
+  takes long, or when the folder comes after that, what is typed in the same
+  breath isn't done (turn_keys): no key may work in a list that nobody can
+  have heard of yet. Read these before you change keys there. And:
+  - Linda looks for a letter by itself in a GTK 3 list that has the keyboard,
+    so the old list is without it meanwhile (leave_keyboard).
+  - Nothing in such a folder may be asked about while the window waits, not
+    even with os.path.isdir, or the whole Desktop stands still. The name of
+    the line says what it is (is_folder). Where a window does have to wait
+    (the trash, a new name, a link on the Desktop), it has a limit, and what
+    comes later is shown then: patiently and Answers. Try it with a service
+    that takes the request and never answers, not only with a slow one.
+  - Say a thing once, when the keys are quiet, and not for each key. A Down
+    that was held had the name of the folder said 157 times.
+- rclone, for the cloud accounts: with fewer --low-level-retries a service
+  that is only busy gives an error, and with a shorter --timeout a big file is
+  sent again and again. Try such a change with a stand-in for the service that
+  says "too many requests" for a while, and with one that takes a minute to
+  store a file.
 
 
 ## 12. Working with other AI helpers

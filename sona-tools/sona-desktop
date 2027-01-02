@@ -50,6 +50,8 @@ folder: Sona Files, below, the file manager of Sona. In MATE, this same
 Desktop is the desktop (sona-desktop-mate.desktop).
 """
 
+import bisect
+import errno
 import json
 import os
 import shlex
@@ -225,6 +227,12 @@ def shortcut(path):
     return (app.get_display_name(), None) if app else None
 
 
+def shortcut_name(path):
+    """What a shortcut is shown as: the name that is in it. None if it can't be read."""
+    what = shortcut(path)
+    return what[0] + (", web page" if what[1] else ", program") if what else None
+
+
 def web_address(text):
     """What was typed, as the whole address of a web page, or None if it
     can't be one: "example.com" is https://example.com."""
@@ -276,19 +284,226 @@ def is_cloud(path):
     return path.startswith(cloud + "/")
 
 
+def slow_place(path, links=20):
+    """Where a path leads, if that is on a server or in a cloud account, also
+    by way of a shortcut to one (a link, as on the Desktop). None if it
+    isn't."""
+    if is_far(path) or is_cloud(path):
+        return path
+    # Where the first link on the way goes. (Not os.path.realpath: it looks
+    # around in the account too, and that is what takes long.)
+    parts = path.split("/")
+    for n in range(2, len(parts) + 1):
+        link = "/".join(parts[:n])
+        try:
+            to = os.readlink(link)
+        except OSError:
+            continue              # not a link
+        to = os.path.normpath(os.path.join(os.path.dirname(link), to))
+        return slow_place(os.path.join(to, *parts[n:]), links - 1) if links > 0 else None
+    return None
+
+
 def is_slow(path):
-    """Whether reading a folder can take a while: a server, or a cloud
-    account. Those are read in the background, so a slow answer does not
-    lock the desktop up while it waits."""
-    return is_far(path) or is_cloud(path)
+    """Whether reading a folder can take a while. Those are read in the
+    background, so a slow answer does not lock the desktop up while it
+    waits."""
+    return slow_place(path) is not None
 
 
-def music_in(folder, most=1000):
+def account_of(path, follow=True):
+    """Which account or server a path leads to: its own folder there. None if
+    it is on this computer. Without follow, a link is only what it is itself:
+    a file on the Desktop, for example."""
+    if not follow and not (is_far(path) or is_cloud(path) or is_slow(os.path.dirname(path))):
+        return None
+    place = slow_place(path)
+    while place and is_slow(os.path.dirname(place)):
+        place = os.path.dirname(place)
+    return place
+
+
+# Seconds until it is said that a window waits for a cloud account, and until
+# it goes on without an answer. (Not much less: a service that takes 2 seconds
+# for each answer needs 23 for the first thing that goes to its trash.)
+SOON, LIMIT = 5, 60
+
+
+class Question(threading.Thread):
+    """What a service has to answer, asked in the background: if it has
+    stopped answering, it takes many minutes until rclone gives up."""
+
+    def __init__(self, work):
+        super().__init__(daemon=True)
+        self.work, self.answer, self.trouble = work, None, None
+        self.start()
+
+    def run(self):
+        try:
+            self.answer = self.work()
+        except Exception as e:
+            self.trouble = e
+
+    def wait(self, seconds):
+        """The answer, or the error there was. If neither comes within these
+        seconds, a TimeoutError; the work goes on all the same."""
+        self.join(seconds)
+        if self.is_alive():
+            raise TimeoutError
+        if self.trouble:
+            raise self.trouble
+        return self.answer
+
+    def then(self, done):
+        """done() is called once by the windows' own thread, when it has ended."""
+        threading.Thread(target=lambda: (self.join(), GLib.idle_add(lambda: done() and False)), daemon=True).start()
+
+
+class Answers:
+    """What services have to say about the links in the folders of a window:
+    for each of them what look(path) gives. They are asked in the background,
+    each account on its own for one link after another, and the window waits
+    for them only a short time. What comes later is shown then: late(), if the
+    line says something else with it. visible(answer): what the line says."""
+
+    def __init__(self, look, visible):
+        self.look, self.visible, self.known = look, visible, {}     # {path: answer}
+        self.told = set()                                    # folders that are read again for what came late
+        self.asked, self.wanted, self.shown = {}, {}, {}     # for each folder (and account): the Question, and the last reading
+
+    def about(self, paths, place, seconds, late):
+        """{path: answer} for links in the folder place, as far as it is known
+        within these seconds."""
+        def ask(some):
+            for path in some:
+                try:
+                    self.known[path] = self.look(path)
+                except Exception:           # nothing can be said about this one
+                    self.known[path] = None
+
+        def told(key, some):
+            last = self.shown[place]
+            if {*self.wanted[key]} - {*some} or any(
+                    path not in last or self.visible(last[path]) != self.visible(self.known[path]) for path in some):
+                self.told.add(place)
+                late()
+        # (When it is read again for what came late, nobody waits any more.)
+        accounts, new, until = {}, [], time.monotonic() + (0 if place in self.told else seconds)
+        self.told.discard(place)
+        for path in paths:
+            accounts.setdefault((place, account_of(path)), []).append(path)
+        self.wanted.update(accounts)
+        for key, some in accounts.items():
+            if not (key in self.asked and self.asked[key].is_alive()):
+                self.asked[key] = Question(lambda some=some: ask(some))
+                new.append((self.asked[key], key, some))
+        for asked, *_ in new:
+            asked.join(max(0, until - time.monotonic()))
+        new = [n for n in new if n[0].is_alive()]
+        self.shown[place] = shown = {path: self.known[path] for path in paths if path in self.known}
+        for asked, key, some in new:
+            asked.then(lambda key=key, some=some: told(key, some))
+        return shown
+
+
+GONE = ", shortcut to something that is gone"
+UNREAD = ", can't be read now"
+
+
+def says_folder(name, path):
+    """Whether the name of a line in a slow folder says that it is a folder."""
+    return f"{name},".startswith(f"{os.path.basename(path)}, folder,")
+
+
+def is_folder(name, path):
+    """Whether a line (its name and path) is a folder. In a slow folder the
+    name says so: asking the service could take as long as reading it. Only
+    what led nowhere or couldn't be read is asked about, as it may work now,
+    but not for long: None if no answer comes."""
+    if not is_slow(path):
+        return os.path.isdir(path)
+    if not name.endswith((GONE, UNREAD)):
+        return says_folder(name, path)
+    try:
+        return Question(lambda: os.path.isdir(path)).wait(0.3)
+    except TimeoutError:
+        return None
+
+
+def is_hidden(name):
+    """Whether a slow folder leaves a file out, if hidden ones are not shown."""
+    return name.startswith(".") or name.endswith("~")
+
+
+def plain_name(path, folder=False):
+    """What a slow folder shows for a file: its own name. folder: None if the
+    service couldn't say what it is."""
+    return os.path.basename(path) + (UNREAD if folder is None else ", folder" if folder else "")
+
+
+def as_line(path, folder=False):
+    """A file as a slow folder shows it: (name, path). The shortcuts of a
+    cloud account have the names that are in them, as in any other folder (if
+    the service sends this one soon; for those of a whole folder: server_rows)."""
+    name = None
+    if path.endswith(".desktop") and folder is False and not is_far(path):
+        try:
+            name = Question(lambda: shortcut_name(path)).wait(0.3)
+        except TimeoutError:
+            pass
+    return name or plain_name(path, folder), path
+
+
+FACTS = ("standard::name,standard::display-name,standard::is-hidden,standard::type,"
+         "standard::size,standard::content-type,standard::is-symlink,time::modified")
+
+
+def facts_of(info):
+    """What is needed of these facts: whether it is a folder, when it was
+    changed, its size and its kind."""
+    return (info.get_file_type() == Gio.FileType.DIRECTORY, info.get_attribute_uint64("time::modified"),
+            info.get_size(), info.get_content_type())
+
+
+def behind(path):
+    """What is behind a link: whether there is anything, its facts, and the
+    name in it if it is a shortcut. None if nobody can say it now."""
+    try:
+        info = Gio.File.new_for_path(path).query_info(FACTS, Gio.FileQueryInfoFlags.NONE, None)
+        there = info.get_file_type() != Gio.FileType.SYMBOLIC_LINK
+        if not there:
+            os.stat(path)                     # why not?
+            return None                       # (it was only for a moment)
+    except OSError as e:
+        if e.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return None
+    except GLib.Error:
+        return None
+    return there, *facts_of(info), shortcut_name(path) if path.endswith(".desktop") else None
+
+
+PATIENCE = 20                 # seconds: after that, the music found so far is played
+
+
+def music_in(folder, most=1000, found=None, failed=None, going=lambda: True):
     """The sound files in a folder and the folders in it, in order. Only a
-    first look is taken (most files), so that a large drive is no wait."""
-    found, seen = [], 0
-    for where, folders, files in os.walk(folder):
-        folders.sort(key=str.lower)
+    first look is taken (most files), so that a large drive is no wait, and
+    none into a cloud account, if it isn't asked for in there. found: a list
+    to put them in while it looks. failed(error): for a folder that couldn't
+    be read. going() says whether the answer is still wanted."""
+    found, seen, slow, folders = [] if found is None else found, 0, is_slow(folder), [folder]
+    while folders and going():
+        where, inside, files = folders.pop(), [], []
+        try:
+            with os.scandir(where) as entries:
+                for entry in entries:
+                    # (Not by way of a link, and it isn't asked what that leads to: it could be in an account.)
+                    (inside if entry.is_dir(follow_symlinks=False) else files).append(entry.name)
+        except OSError as e:
+            if failed:
+                failed(e)
+        inside = [os.path.join(where, name) for name in sorted(inside, key=str.lower, reverse=True)]
+        folders += [path for path in inside if slow or not is_slow(path)]      # (the last one is the next)
         for name in sorted(files, key=str.lower):
             seen += 1
             if (Gio.content_type_guess(name, None)[0] or "").startswith("audio/") and \
@@ -386,7 +601,8 @@ def start_folder():
     out) is the home folder for this time."""
     kept = load_settings()
     place = kept.get("last") if kept.get("start") == "last" else kept.get("start")
-    return place if isinstance(place, str) and os.path.isabs(place) and os.path.isdir(place) \
+    # (A slow folder is not asked about here: the window would wait for it.)
+    return place if isinstance(place, str) and os.path.isabs(place) and (is_slow(place) or os.path.isdir(place)) \
         else os.path.expanduser("~")
 
 
@@ -500,6 +716,7 @@ class FileList(Gtk.Window):
     the Desktop, and Sona Files for any other folder."""
 
     hidden = False            # hidden files are left out
+    unfinished = {}           # {path: Question}: what no window waits for any more (the same for all of them)
 
     def set_up(self, box, name, label=None):
         """The list and the line of text below it, in box."""
@@ -512,7 +729,7 @@ class FileList(Gtk.Window):
         # box that keeps the keyboard for some seconds: after a letter, the
         # Menu key, F2, Delete and the others did nothing.
         self.view.set_enable_search(False)
-        self.typed, self.typed_at = "", 0.0
+        self.typed, self.typed_at, self.key_at = "", 0.0, 0.0
         self.view.get_accessible().set_name(name)
         if label is not None:
             label.set_mnemonic_widget(self.view)
@@ -548,6 +765,8 @@ class FileList(Gtk.Window):
         self.clipboard.connect("owner-change", self.look_at_clipboard)
         self.look_at_clipboard()
         self.picked = set()       # paths of the files picked with Space
+        self.over = False         # the window was closed
+        self.links = Answers(behind, lambda answer: answer and (*answer[:2], answer[-1]))
         self.mounts = {}          # where its files are -> the drive, for the list
         self.removing = set()     # being removed safely: said here, not twice
         self.monitor = None
@@ -590,6 +809,22 @@ class FileList(Gtk.Window):
         # Handed to the screen reader, which says it in its own voice.
         self.get_accessible().emit("announcement", text)
 
+    def say_still(self, text):
+        """For what goes on when the window is closed (keep_running): then
+        there is none to say it."""
+        say(text) if self.over else self.say(text)
+
+    def after_menu(self, done):
+        """done(), for what has ended in the background: not while a menu or a
+        dialog of this window is open. What is chosen there is for the line
+        that it was opened on."""
+        over_it = Gtk.grab_get_current()
+        if over_it and window_of(over_it) is self:
+            GLib.timeout_add(100, self.after_menu, done)
+        else:
+            done()
+        return False
+
     # ----- the list -----
 
     def fill_soon(self):
@@ -600,41 +835,67 @@ class FileList(Gtk.Window):
         self.filling = GLib.timeout_add(400, self.fill)
 
     def read_rows(self, folder):
-        """The files of a folder, in the order chosen: [(name, path)]."""
+        """The files of a folder, in the order chosen: [(name, path)]. What is
+        behind a link into an account, the service has to say: the window
+        waits for that, but not for long."""
+        place, files = folder.get_path(), []
+        for info in folder.enumerate_children(FACTS, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None):
+            if self.hidden or not (info.get_is_hidden() or info.get_name().endswith("~")):
+                files.append((info, os.path.join(place, info.get_name())))
+        slow = {path for info, path in files if info.get_is_symlink() and is_slow(path)}
+        known = self.links.about([path for _, path in files if path in slow], place, 3, lambda: self.fill_again(place))
         rows, first = [], folders_first()
-        children = folder.enumerate_children(
-            "standard::name,standard::display-name,standard::is-hidden,standard::type,"
-            "standard::size,standard::content-type,standard::is-symlink,time::modified",
-            Gio.FileQueryInfoFlags.NONE, None)
-        for info in children:
-            if (info.get_is_hidden() or info.get_name().endswith("~")) and not self.hidden:
-                continue
-            path = os.path.join(folder.get_path(), info.get_name())
-            name = info.get_display_name()
-            is_folder = info.get_file_type() == Gio.FileType.DIRECTORY
-            order = {"date": -info.get_attribute_uint64("time::modified"),
-                     "size": 0 if is_folder else -info.get_size(),
-                     "kind": "" if is_folder else info.get_content_type() or "~"}.get(self.sort, 0)
-            if is_folder:
-                name += ", folder"
-            elif name.endswith(".desktop"):
-                # A shortcut is shown by the name that is in it.
-                what = shortcut(path)
-                if what:
-                    name = what[0] + (", web page" if what[1] else ", program")
+        for info, path in files:
+            name, link, own = info.get_display_name(), "", None
+            is_folder, when, size, kind = facts_of(info)
             if info.get_is_symlink():
-                name += ", shortcut" if os.path.exists(path) else ", shortcut to something that is gone"
-            rows.append((first and not is_folder, order, name, path))
+                link = ", shortcut" + UNREAD
+                answer = known.get(path) if path in slow else behind(path)
+                if answer:
+                    there, is_folder, when, size, kind, own = answer
+                    link = ", shortcut" if there else GONE
+            elif name.endswith(".desktop"):
+                own = shortcut_name(path)
+            order = {"date": -when, "size": 0 if is_folder else -size,
+                     "kind": "" if is_folder else kind or "~"}.get(self.sort, 0)
+            name = name + ", folder" if is_folder else own or name
+            rows.append((first and not is_folder, order, name + link, path))
         return [r[2:] for r in sorted(rows, key=lambda r: (r[0], r[1], r[2].lower()))]
 
-    def fill(self):
+    def fill_again(self, place):
+        """More is known now about what is in this folder (see Answers)."""
+        if self.folder.get_path() == place and not self.over:
+            self.fill_soon()
+
+    def fill(self, then=None):
+        """Read the list again. then(read) is done once it is there, which
+        in a slow folder is later (Files); read: whether it could be read, or
+        None if it is the first folder of a new window and still on its way,
+        or was left meanwhile."""
         self.filling = 0
         try:
             rows = self.read_rows(self.folder)
         except GLib.Error:
             rows = []
         self.show_rows(rows)
+        if then:
+            then(True)
         return False
+
+    def show_done(self, words, path=None, more="", made=(), gone=()):
+        """After something was done with files: the list as it is now, the
+        keyboard on the line of that one (path), and what was done. more:
+        what else is said if the keyboard is there. made: the new lines,
+        [(name, path)]; gone: the paths that are no longer there."""
+        self.changed(made, gone)
+        there = path is not None and not self.over and self.go_to(path)
+        self.say_still(words + (more if there else ""))
+
+    def changed(self, _made, _gone):
+        """The list, after something was done with files. (A slow folder is
+        read later: it needs to know what was made and what is gone.)"""
+        if not self.over:
+            self.fill()
 
     def show_rows(self, rows):
         keep = self.selected()
@@ -656,7 +917,7 @@ class FileList(Gtk.Window):
                     place = i
                     break
         if len(self.store):
-            self.view.set_cursor(Gtk.TreePath(place), None, False)
+            self.put_on(Gtk.TreePath(place))
 
     def selected(self):
         model, it = self.view.get_selection().get_selected()
@@ -761,20 +1022,27 @@ class FileList(Gtk.Window):
 
     # ----- what can be done -----
 
-    def open(self):
-        row = self.selected()
+    def open(self, row=None):
+        """Open what is on the line, or on another one (row: its name and path)."""
+        row = row or self.selected()
         if not row:
             return
         name, what = row
-        problem = None
+        problem = known = None
+        if what.endswith(".desktop"):
+            try:
+                known = self.patiently(lambda: shortcut(what), what, more="", follow=True)
+            except TimeoutError as e:
+                self.say(f"Couldn't open {name}: {why(e)}")
+                return
         if what == HOME:
             problem = open_uri(Gio.File.new_for_path(os.path.expanduser("~")).get_uri())
         elif what == TRASH:
             problem = open_uri("trash:///")
         elif what.startswith(DRIVE):
             problem = open_uri(what[len(DRIVE):])
-        elif what.endswith(".desktop") and (shortcut(what) or ("", None))[1]:
-            problem = open_uri(shortcut(what)[1])
+        elif known and known[1]:
+            problem = open_uri(known[1])
         elif what.endswith(".desktop"):
             try:
                 app = Gio.DesktopAppInfo.new_from_filename(what)
@@ -791,10 +1059,84 @@ class FileList(Gtk.Window):
                     self.say(gone)
                     return
                 problem = "this shortcut can't be read"
+        elif is_slow(what):
+            # (Which program it is for, the service may have to say first.)
+            end = self.keep_running()
+
+            def opened(_source, result):
+                end()
+                try:
+                    Gio.AppInfo.launch_default_for_uri_finish(result)
+                except GLib.Error as e:
+                    self.say_still(f"Couldn't open {name}: {e.message}")
+            Gio.AppInfo.launch_default_for_uri_async(Gio.File.new_for_path(what).get_uri(), None, None, opened)
         else:
             problem = open_uri(Gio.File.new_for_path(what).get_uri())
         if problem:
             self.say(f"Couldn't open {name}: {problem}")
+
+    def keep_running(self):
+        """Files ends with its last window, but not before what was asked for
+        is done, which in a slow folder is later. Gives what ends that."""
+        app = self.get_application()
+        if app is None:                     # the Desktop, which stays
+            return lambda: None
+        app.hold()
+        return app.release
+
+    def patiently(self, work, *paths, more=" It may still be done later.", begun=0, follow=False, late=None):
+        """Something for which the window waits: done with these files, and
+        what it gave. For a cloud account it doesn't wait for ever: after
+        LIMIT seconds there is a TimeoutError (more: what else is said then),
+        and late(Question) is called when it has ended after all. If this is
+        only a part of what was asked for, begun says since when: after LIMIT
+        seconds in all, no part may take longer than SOON. follow: what a link
+        leads to is looked at, and not the link itself. Not on a server: what
+        GNOME's library does there, it may only do while the window waits (see
+        server_rows)."""
+        if is_far(paths[0]) or not account_of(paths[0], follow):
+            return work()
+        for path in paths:
+            if path in self.unfinished:
+                raise TimeoutError(errno.ETIMEDOUT, f"the service is still busy with {os.path.basename(path)}.")
+        asked, since = Question(work), time.monotonic() - begun if begun else 0
+
+        def ended():
+            for path in paths:
+                self.unfinished.pop(path)
+            try:
+                if late:
+                    late(asked)
+            finally:
+                end()
+        if since < SOON:
+            asked.join(SOON - since)
+            if asked.is_alive():
+                say("Waiting for the service.")       # (the window can't say anything now)
+        asked.join(max(LIMIT - since, SOON) - max(SOON - since, 0))
+        if asked.is_alive():
+            end = self.keep_running()
+            self.unfinished.update(dict.fromkeys(paths, asked))
+            asked.then(lambda: self.after_menu(ended))
+            raise TimeoutError(errno.ETIMEDOUT, "the service takes too long to answer." + more)
+        return asked.wait(0)
+
+    def change(self, work, paths, done, trouble):
+        """Something that makes a file or gives it another name: work() does
+        it. done(answer, late) says so then, and trouble is what is said
+        before the reason if it went wrong. late: the window didn't wait for
+        it any more, so the keyboard can be somewhere else."""
+        def late(asked):
+            if asked.trouble:
+                self.say_still(f"{trouble}: {why(asked.trouble)}")
+            else:
+                done(asked.answer, True)
+        try:
+            answer = self.patiently(work, *paths, late=late)
+        except (OSError, GLib.Error) as e:
+            self.say(f"{trouble}: {why(e)}")
+            return
+        done(answer, False)
 
     def show_in_files(self):
         row = self.selected()
@@ -810,50 +1152,74 @@ class FileList(Gtk.Window):
         if not files:
             self.say("This one can't be moved to the trash.")
             return
-        gone, trouble = [], None
+        gone, left, stuck, trouble, reason, begun = [], [], set(), None, None, {}
+
+        def late(asked, name, path):
+            if asked.trouble:
+                self.say_still(f"Couldn't move {name} to the trash: {why(asked.trouble)}")
+            else:
+                self.show_done(f"Moved {name} to the trash.", gone=[path])
         for name, path in files:
+            account = account_of(path, follow=False)
+            if account in stuck:              # (nor would this one be answered)
+                left.append(name)
+                continue
+            more = " It may still be done later." if len(files) == 1 else f" {name} may still be moved later."
             try:
-                Gio.File.new_for_path(path).trash(None)
-                gone.append(name)
+                self.patiently(lambda path=path: Gio.File.new_for_path(path).trash(None), path, more=more,
+                               begun=begun.setdefault(account, time.monotonic()),
+                               late=lambda asked, name=name, path=path: late(asked, name, path))
+                gone.append((name, path))
                 self.picked.discard(path)
+            except TimeoutError as e:
+                reason = reason or why(e)
+                left.append(name)
+                stuck.add(account)
             except GLib.Error as e:
                 trouble = trouble or f"Couldn't move {name} to the trash: {e.message}"
-        self.fill()
-        said = f"Moved {gone[0] if len(gone) == 1 else things(len(gone))} to the trash." if gone else ""
-        self.say(" ".join(t for t in (said, trouble) if t))
+        said = f"Moved {gone[0][0] if len(gone) == 1 else things(len(gone))} to the trash." if gone else ""
+        if left:
+            what = left[0] if len(left) == 1 else things(len(left)) if len(left) == len(files) else f"the other {len(left)}"
+            said += f" Couldn't move {what} to the trash: {reason}"
+        self.show_done(" ".join(t for t in (said.strip(), trouble) if t), gone=[path for _, path in gone])
 
     def rename(self):
         row = self.selected()
         if not row or row[1] in (HOME, TRASH) or row[1].startswith(DRIVE):
             self.say("This one can't be renamed.")
             return
-        known = shortcut(row[1]) if row[1].endswith(".desktop") and not os.path.islink(row[1]) else None
+        known = None
+        if row[1].endswith(".desktop"):
+            try:
+                known = self.patiently(lambda: None if os.path.islink(row[1]) else shortcut(row[1]), row[1], more="")
+            except TimeoutError as e:
+                self.say(f"Couldn't rename it: {why(e)}")
+                return
         old = known[0] if known else os.path.basename(row[1])
         new = self.ask_name("Rename", "_New name:", old, "_Rename")
         if not new or new == old:
             return
         if known:
             # The name that is shown is in the file; the file's own stays.
-            try:
-                write_shortcut(row[1], row[1], Name=new)
-            except (OSError, GLib.Error) as e:
-                self.say(f"Couldn't rename it: {why(e)}")
-                return
-            self.fill()
-            self.say(f"Renamed to {new}.")
+            self.change(lambda: write_shortcut(row[1], row[1], Name=new), [row[1]], lambda _answer, _late: self.show_done(
+                f"Renamed to {new}.", made=[as_line(row[1])]), "Couldn't rename it")
             return
-        target = os.path.join(os.path.dirname(row[1]), new)
-        if os.path.lexists(target):
-            self.say(f"There is already something called {new} here.")
-            return
-        try:
-            os.rename(row[1], target)
-        except OSError as e:
-            self.say(f"Couldn't rename it: {e.strerror}")
-            return
-        self.fill()
-        self.go_to(target)
-        self.say(f"Renamed to {new}.")
+        target, folder = os.path.join(os.path.dirname(row[1]), new), is_folder(*row)
+        self.change(lambda: self.if_free(target, lambda: os.rename(row[1], target)), [target, row[1]],
+                    lambda free, late: self.show_done(
+                        f"Renamed to {new}.", None if late and not self.still_on(row) else target,
+                        made=[as_line(target, folder)], gone=[row[1]])
+                    if free else self.name_taken(new), "Couldn't rename it")
+
+    def if_free(self, path, work):
+        """Do work, if there is nothing with that name yet. Whether it was."""
+        free = not os.path.lexists(path)
+        if free:
+            work()
+        return free
+
+    def name_taken(self, name):
+        self.say_still(f"There is already something called {name} here.")
 
     def ask_name(self, title, label_text, text, button):
         """A small window that asks for a name. None if it was cancelled, or
@@ -881,10 +1247,21 @@ class FileList(Gtk.Window):
             return None
         return new
 
+    def put_on(self, line):
+        """The keyboard onto a line (a tree path), with its column and cell.
+        Where the list was empty at first, GTK doesn't call a line focused
+        without the column, and the screen reader didn't say it; and with
+        the column alone, the next Down key does nothing."""
+        column = self.view.get_column(0)
+        self.view.set_cursor_on_cell(line, column, column.get_cells()[0], False)
+
     def go_to(self, path):
+        """The keyboard onto the line of a file. Whether there is one."""
         for i, row in enumerate(self.store):
             if row[1] == path:
-                self.view.set_cursor(Gtk.TreePath(i), None, False)
+                self.put_on(Gtk.TreePath(i))
+                return True
+        return False
 
     def files(self):
         """What is done is done with these: the files that were picked, or
@@ -941,24 +1318,15 @@ class FileList(Gtk.Window):
         if not name:
             return
         path = os.path.join(self.folder.get_path(), name)
-        if os.path.lexists(path):
-            self.say(f"There is already something called {name} here.")
-            return
-        try:
-            make(path)
-        except OSError as e:
-            self.say(f"Couldn't make {name}: {e.strerror}")
-            return
-        self.fill()
-        self.go_to(path)
-        self.say(f"Made {name}. Enter opens it.")
+        self.change(lambda: self.if_free(path, lambda: make(path)), [path], lambda free, late: self.show_done(
+            f"Made {name}.", None if late else path, " Enter opens it.", made=[as_line(path, make is os.mkdir)])
+            if free else self.name_taken(name), f"Couldn't make {name}")
 
     # ----- shortcuts -----
 
     def made_shortcut(self, path, name, what):
-        self.fill()
-        self.go_to(path)
-        self.say(f"Made a shortcut to {what}: {name}. Enter opens it.")
+        self.show_done(f"Made a shortcut to {what}: {name}.", path, " Enter opens it.",
+                       made=[as_line(path, what == "a folder")])
 
     def shortcut_file(self, folder=False):
         """A shortcut to a file or a folder is a link to it."""
@@ -1173,6 +1541,7 @@ class FileList(Gtk.Window):
         return ("copy", list(uris)) if uris else None
 
     def paste(self):
+        here, called = self.folder.get_path(), self.where()      # (waiting for the clipboard, the folder can change)
         got = self.on_clipboard()
         if not got:
             self.say("There are no files to paste.")
@@ -1182,7 +1551,7 @@ class FileList(Gtk.Window):
         if None in paths:
             self.say("These files are on a server. Paste them in Files instead.")
             return
-        self.carry(paths, self.folder.get_path(), self.where(), how == "cut")
+        self.carry(paths, here, called, how == "cut")
 
     def carry(self, paths, folder, where, move, after=""):
         """Copy or move files into folder, without keeping the Desktop busy."""
@@ -1192,32 +1561,43 @@ class FileList(Gtk.Window):
         self.working = True
         what = os.path.basename(paths[0]) if len(paths) == 1 else things(len(paths))
         self.say(f"{'Moving' if move else 'Copying'} {what} to {where}.")
+        was_on = self.selected()
 
         def work():
-            made, trouble = [], []
+            made, gone, trouble = [], [], []
             for path in paths:
                 try:
-                    made.append(bring(path, folder, move))
+                    target = bring(path, folder, move)
                 except OSError as e:          # shutil's errors are OSErrors too
                     trouble.append(f"{os.path.basename(path)}: {why(e)}")
-            GLib.idle_add(done, made, trouble)
+                    continue
+                made.append(as_line(target, os.path.isdir(target)))
+                if move:
+                    gone.append(path)
+            GLib.idle_add(self.after_menu, lambda: done(made, gone, trouble))
 
-        def done(made, trouble):
+        def done(made, gone, trouble):
             self.working = False
             self.picked.clear()
             if move and made and not trouble:
                 self.holding = None           # cut files can be pasted only once
                 self.files_waiting = False
-            self.fill()
-            if made:
-                self.go_to(made[0])
             if trouble:
-                self.say(f"Couldn't {'move' if move else 'copy'} {'; '.join(trouble)}.")
+                words = f"Couldn't {'move' if move else 'copy'} {'; '.join(trouble)}."
             else:
-                name = os.path.basename(made[0]) if len(made) == 1 else things(len(made))
-                self.say(f"{'Moved' if move else 'Copied'} {name} to {where}.{after}")
-            return False
+                name = os.path.basename(made[0][1]) if len(made) == 1 else things(len(made))
+                words = f"{'Moved' if move else 'Copied'} {name} to {where}.{after}"
+            self.show_done(words, made[0][1] if made and self.still_on(was_on) else None, made=made, gone=gone)
         threading.Thread(target=work, daemon=True).start()
+
+    def still_on(self, row):
+        """Whether the keyboard is on the line it was on when something began
+        that took a while. Somebody who went on to another one stays there.
+        (In a list that was empty then, that is the first line.)"""
+        if self.over:
+            return False
+        now = self.selected()
+        return now == row if row or not now else now[1] == self.store[0][1]
 
     def send_to(self, uri):
         files, mount = self.files(), self.mounts.get(uri)
@@ -1258,23 +1638,27 @@ class FileList(Gtk.Window):
         except GLib.Error as e:
             self.say(f"Couldn't open {row[0]}: {e.message}")
 
-    def fitting(self, path):
+    def fitting(self, name, path):
         """The lines that fit this kind of file, after Open. Only what works
         on this computer is offered. (Their letters are free in every menu:
         L, R and V.)"""
         if is_far(path):
             return [(f"Open with {name}".replace("_", "__"), lambda a=app: self.open_in(a, path))
                     for name, app in other_programs(Gio.content_type_guess(path, None)[0] or "")]
-        if os.path.isdir(path):
-            songs = music_in(path)
-            return [(f"P_lay the music in it ({things(len(songs))})",
-                     lambda: self.play_all(path))] if songs else []
+        # A menu opens at once: nothing in a cloud account is looked into for
+        # it. Its name says what a file is, and a folder may have music.
+        slow = is_slow(path)
+        if is_folder(name, path):
+            songs = [] if slow else music_in(path)
+            return [("P_lay the music in it" + ("" if slow else f" ({things(len(songs))})"),
+                     lambda: self.play_all(path))] if songs or slow else []
         kind = Gio.content_type_guess(path, None)[0] or ""
-        try:
-            kind = Gio.File.new_for_path(path).query_info(
-                "standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type() or kind
-        except GLib.Error:
-            pass
+        if not slow:
+            try:
+                kind = Gio.File.new_for_path(path).query_info(
+                    "standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type() or kind
+            except GLib.Error:
+                pass
         out = [(f"Open with {name}".replace("_", "__"), lambda a=app: self.open_in(a, path))
                for name, app in other_programs(kind)]
         if kind.startswith("image/") and shutil.which("tesseract"):
@@ -1289,7 +1673,7 @@ class FileList(Gtk.Window):
                     "-c:a", "libmp3lame", "-q:a", "2", target])))
         if self.printer and (kind == "application/pdf" or kind.startswith(("text/", "image/"))):
             out.append(("P_rint...", lambda: self.print_file(path)))
-        if runs(path):
+        if not slow and runs(path):
             out.append(("Run in a termina_l", lambda: self.start("mate-terminal", "--", path)))
         return out
 
@@ -1300,17 +1684,48 @@ class FileList(Gtk.Window):
             self.say(f"Couldn't open it: {e.message}")
 
     def play_all(self, folder):
-        songs = music_in(folder)
-        app = Gio.AppInfo.get_default_for_type(Gio.content_type_guess(songs[0], None)[0], False) if songs else None
+        """Play the music in a folder. In a slow one it is looked for now, in
+        the background: the menu did not. After a while, what was found so
+        far is played, and not much later, when nobody expects it."""
+        if not is_slow(folder):
+            self.play(music_in(folder))
+            return
+        self.say("Looking for the music in it.")
+        songs, trouble, answered, end = [], [], [], self.keep_running()
+
+        def answer(in_time):
+            if answered:
+                return False
+            answered.append(True)
+            end()
+            if trouble and not songs:
+                self.say_still(f"Couldn't look into it: {why(trouble[0])}.")
+            elif in_time or songs:
+                self.play(list(songs))
+            else:
+                self.say_still("It takes too long to look for the music in it.")
+            return False
+
+        def look():
+            music_in(folder, found=songs, failed=trouble.append, going=lambda: not answered)
+            GLib.idle_add(answer, True)
+        threading.Thread(target=look, daemon=True).start()
+        GLib.timeout_add_seconds(PATIENCE, answer, False)
+
+    def play(self, songs):
+        if not songs:
+            self.say_still("There is no music in it.")
+            return
+        app = Gio.AppInfo.get_default_for_type(Gio.content_type_guess(songs[0], None)[0], False)
         if app is None:
-            self.say("No program is chosen for music. Choose one in Sona Manager, Default Programs.")
+            self.say_still("No program is chosen for music. Choose one in Sona Manager, Default Programs.")
             return
         try:
             app.launch([Gio.File.new_for_path(p) for p in songs], None)
         except GLib.Error as e:
-            self.say(f"Couldn't play it: {e.message}")
+            self.say_still(f"Couldn't play it: {e.message}")
             return
-        self.say(f"Playing {things(len(songs))} with {app.get_display_name()}.")
+        self.say_still(f"Playing {things(len(songs))} with {app.get_display_name()}.")
 
     def look_for_printer(self):
         """Asked at the start and now and then, not when the menu opens: the
@@ -1362,6 +1777,7 @@ class FileList(Gtk.Window):
         name = os.path.splitext(os.path.basename(path))[0] + ending
         part = os.path.join(folder, f".{name}.part{ending}")
         self.say(f"Making {what}. This can take a while.")
+        was_on = self.selected()
 
         def done(_said):
             if ending == ".txt":
@@ -1372,11 +1788,10 @@ class FileList(Gtk.Window):
                         return
             target = free_name(folder, name)
             os.rename(part, target)
-            self.fill()
-            self.go_to(target)
-            self.say(f"Made {os.path.basename(target)}.")
+            self.show_done(f"Made {os.path.basename(target)}.", target if self.still_on(was_on) else None,
+                           made=[as_line(target)])
         remove_one(part)
-        self.in_the_back(command(part), done, f"make {what}")
+        self.in_the_back(command(part), lambda said: self.after_menu(lambda: done(said)), f"make {what}")
 
     def words_in(self, path):
         self.say("Reading the words in the picture.")
@@ -1419,7 +1834,7 @@ class FileList(Gtk.Window):
             folder = os.path.expanduser("~")
         elif what.startswith(DRIVE):
             folder = Gio.File.new_for_uri(what[len(DRIVE):]).get_path() or folder
-        elif os.path.isdir(what):
+        elif row and is_folder(*row) is not False:       # (None: nobody knows yet)
             folder = what
         self.start("mate-terminal", "--working-directory=" + folder)
 
@@ -1519,11 +1934,11 @@ class FileList(Gtk.Window):
             lines.append(f"Where: {path}")
         else:
             try:
-                info = Gio.File.new_for_path(what).query_info(
+                info = self.patiently(lambda: Gio.File.new_for_path(what).query_info(
                     "standard::type,standard::size,standard::content-type,time::modified",
-                    Gio.FileQueryInfoFlags.NONE, None)
-            except GLib.Error as e:
-                self.say(f"Couldn't read {name}: {e.message}")
+                    Gio.FileQueryInfoFlags.NONE, None), what, more="", follow=True)
+            except (GLib.Error, OSError) as e:
+                self.say(f"Couldn't read {name}: {why(e)}")
                 return
             lines.append("Kind: " + Gio.content_type_get_description(
                 info.get_content_type() or "application/octet-stream"))
@@ -1572,8 +1987,8 @@ class FileList(Gtk.Window):
             save_sort(sort)
         except OSError as e:
             self.say(f"The order is changed, but it can't be kept: {e.strerror}")
-        self.fill()
-        self.say("Sorted by " + dict(SORTS)[sort].replace("_", "").lower() + ".")
+        words = "Sorted by " + dict(SORTS)[sort].replace("_", "").lower() + "."
+        self.fill(lambda read: read is not False and self.sort == sort and self.say(words))
 
     def mix_folders(self):
         """The switch beside the order: folders before files, or mixed."""
@@ -1583,8 +1998,8 @@ class FileList(Gtk.Window):
         except OSError as e:
             self.say(f"That can't be kept: {e.strerror}.")
             return
-        self.fill()
-        self.say("Folders come before files." if want else "Folders and files are mixed.")
+        words = "Folders come before files." if want else "Folders and files are mixed."
+        self.fill(lambda read: read is not False and folders_first() == want and self.say(words))
 
     def leave(self):
         subprocess.Popen(["sona-session", "quit", "shutdown"], stdin=subprocess.DEVNULL)
@@ -1625,7 +2040,7 @@ class FileList(Gtk.Window):
             drives = [(name.rsplit(", ", 1)[0].replace("_", "__"), lambda u=where[len(DRIVE):]: self.send_to(u))
                       for name, where in self.drive_rows()]
             plain = not what.endswith(".desktop")
-            entries += self.fitting(what) if plain else []
+            entries += self.fitting(*row) if plain else []
             entries += [("Open Wit_h...", self.open_with)] if plain else []
             entries += [None, ("C_ut", self.cut, Gdk.KEY_x, control),
                         ("_Copy", self.copy, Gdk.KEY_c, control), *paste]
@@ -1694,7 +2109,7 @@ class FileList(Gtk.Window):
         bx, by = self.view.convert_widget_to_bin_window_coords(int(x), int(y))
         hit = self.view.get_path_at_pos(bx, by)
         if hit:
-            self.view.set_cursor(hit[0], None, False)
+            self.put_on(hit[0])
         event = gesture.get_last_event(gesture.get_current_sequence())
         self.menu(event or Gtk.get_current_event())
 
@@ -1702,13 +2117,14 @@ class FileList(Gtk.Window):
         if event.button == 3:
             hit = self.view.get_path_at_pos(int(event.x), int(event.y))
             if hit:
-                self.view.set_cursor(hit[0], None, False)
+                self.put_on(hit[0])
             self.menu(event)
             return True
         return False
 
     def key(self, _view, event):
         name = Gdk.keyval_name(event.keyval)
+        self.key_at = event.time / 1000       # when it was typed: it may have waited for its folder (Files)
         held = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
                               | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK)
         files = {"c": self.copy, "x": self.cut, "v": self.paste, "a": self.pick_all}
@@ -1732,14 +2148,36 @@ class FileList(Gtk.Window):
         elif name == "Escape" and self.picked:
             self.pick_all(False)
         elif not held & ~Gdk.ModifierType.SHIFT_MASK:
-            return self.jump(event.keyval)
+            return self.jump(event.keyval) or not (held or self.view.has_focus()) and self.move_line(name)
         else:
             return False
         return True
 
+    def move_line(self, name):
+        """Enter, or a key to another line, when GTK's list does nothing with
+        it, because its window doesn't have the keyboard: right after a menu
+        was closed, or if the key waited for a slow folder (Files) and
+        somebody went to another window. The other keys are done then, and
+        after a Down that wasn't, a Delete would be for the wrong file."""
+        if name in ("Return", "KP_Enter"):
+            self.open()
+            return True
+        model, it = self.view.get_selection().get_selected()
+        at, last = model.get_path(it).get_indices()[0] if it else -1, len(self.store) - 1
+        height = self.view.get_background_area(Gtk.TreePath(0), self.view.get_column(0)).height
+        page = int(self.view.get_vadjustment().get_page_increment() / height) if height else 1
+        to = {"Up": at - 1, "Down": at + 1, "Page_Up": at - page, "Page_Down": at + page, "Home": 0,
+              "End": last}.get(name.removeprefix("KP_"))
+        if to is None:
+            return False
+        to = min(max(to, 0), last)
+        if last >= 0 and to != at:
+            self.put_on(Gtk.TreePath(to))
+        return True
+
     def name_goes_on(self):
         """Whether a Space belongs to a name that is being typed."""
-        return bool(self.typed) and time.monotonic() - self.typed_at < 1.0 and any(
+        return bool(self.typed) and self.key_at - self.typed_at < 1.0 and any(
             row[0].lower().startswith(self.typed + " ") for row in self.store)
 
     def jump(self, keyval):
@@ -1747,7 +2185,7 @@ class FileList(Gtk.Window):
         quickly one after another make a longer beginning, and the same
         letter again goes on to the next name."""
         letter = chr(Gdk.keyval_to_unicode(keyval) or 0).lower()
-        now = time.monotonic()
+        now = self.key_at
         going_on = bool(self.typed) and now - self.typed_at < 1.0
         if not letter.isprintable() or (letter == " " and not going_on):
             self.typed = ""        # an arrow key, say: the next letter begins anew
@@ -1764,7 +2202,7 @@ class FileList(Gtk.Window):
             for n in range(len(names)):
                 place = (first + n) % len(names)
                 if names[place].startswith(start):
-                    self.view.set_cursor(Gtk.TreePath(place), None, False)
+                    self.put_on(Gtk.TreePath(place))
                     return True
         return True
 
@@ -2051,24 +2489,28 @@ def save_servers(servers):
     os.replace(SERVERS + ".new", SERVERS)
 
 
-def server_rows(place, sort, hidden, first=True):
-    """The files of a folder on a server: [(name, path)], in order. Read as
-    plain files and without GNOME's library (gvfs): that one crashed when
-    the window used it at the same time (FTPS, January 1, 2027)."""
+def server_rows(place, sort, hidden, first=True, names=lambda paths: {}):
+    """The files of a slow folder: [(name, path)], in order. Read as plain
+    files and without GNOME's library (gvfs): that one crashed when the
+    window used it at the same time (FTPS, January 1, 2027). names(paths):
+    what the shortcuts of an account are called, as far as it is known."""
     rows = []
     with os.scandir(place) as entries:
         for entry in entries:
-            if not hidden and (entry.name.startswith(".") or entry.name.endswith("~")):
+            if not hidden and is_hidden(entry.name):
                 continue
+            folder = facts = None
             try:
                 folder = entry.is_dir()
                 facts = entry.stat() if sort in ("date", "size") else None
             except OSError:
-                folder, facts = False, None
+                pass
             order = {"date": -(facts.st_mtime if facts else 0),
                      "size": 0 if folder or not facts else -facts.st_size,
                      "kind": "" if folder else os.path.splitext(entry.name)[1].lower() or "~"}.get(sort, 0)
-            rows.append((first and not folder, order, entry.name + (", folder" if folder else ""), entry.path))
+            rows.append((first and not folder, order, entry.path, folder))
+    own = names([path for *_, path, folder in rows if folder is False and path.endswith(".desktop") and not is_far(path)])
+    rows = [(first, order, own.get(path) or plain_name(path, folder), path) for first, order, path, folder in rows]
     return [r[2:] for r in sorted(rows, key=lambda r: (r[0], r[1], r[2].lower()))]
 
 
@@ -2102,9 +2544,13 @@ class Tab:
 
 class Files(FileList):
     """One folder, and the way from folder to folder."""
+    gone = {}                     # what was renamed, moved away or deleted here, in any window: {path: when}
 
-    def __init__(self, app, place=None):
+    def __init__(self, app, place=None, focus=None, then=None):
+        """place: the folder, focus: the file in it that the keyboard is on.
+        then(window) is done once the folder is there."""
         super().__init__(application=app, title="Files", default_width=760, default_height=560)
+        self.connect("key-press-event", self.hold_back)     # first: before the menu bar gets its keys
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.add(box)
         self.bar = Gtk.MenuBar()
@@ -2120,8 +2566,19 @@ class Files(FileList):
         self.front = self.tabs[0]
         self.before, self.after = self.front.before, self.front.after
         self.asked = 0            # counts what was asked for: an older answer is dropped
-        self.found = None         # what a search found: (words, rows)
+        self.found = None         # what a search found: (words, rows, whether a service has them)
         self.searching = 0        # which question is a search that goes on
+        self.reads = self.shown = 0     # counts the times a slow folder is read again, and which one is shown
+        self.called = {}          # the names of shortcuts in cloud accounts, as far as they are known: {path: name}
+        self.first = ()           # a slow first folder, until there is a folder (read_first); then None
+        self.ahead = 0            # a slow folder is on its way: the number of its go
+        self.waiting = []         # the keys that were typed for it
+        self.handing = False      # whether they are handed on now (hand_on)
+        self.handed = 0           # and when the last of those was typed
+        self.turned = 0           # when keys were for another list all at once, or the last one after that (turn_keys)
+        self.missed = False       # whether one was typed then, and not done
+        self.turning = 0, None, False   # (number of a go, the tab asked for with it, whether this one is closed then)
+        self.unheard = ""         # what went wrong before the window was there (present_now)
         self.folder = Gio.File.new_for_path(os.path.expanduser("~"))
         self.set_up(inner, "Files")
         buttons = Gtk.Box(spacing=6)
@@ -2138,9 +2595,22 @@ class Files(FileList):
             for signal in ("mount-added", "mount-removed"):
                 self.volumes.connect(signal, self.drives_changed)
         self.connect("destroy", self.closed)
-        self.go(place or start_folder(), quiet=True)
+
+        def there():
+            if self.get_visible():       # a slow folder: it came after its window, so it is said
+                self.say(self.status.get_text())
+            if then:
+                GLib.idle_add(lambda: then(self) and False)
+        self.go(place or start_folder(), focus=focus, quiet=True, then=there)
 
     def closed(self, *_):
+        self.over = True          # what is still read is for nobody now
+        self.asked += 1
+        self.waiting.clear()
+        self.turned = 0
+        if self.filling:
+            GLib.source_remove(self.filling)
+            self.filling = 0
         if self.monitor:
             self.monitor.cancel()
         # For a start in the last folder. Not the trash, and no server: it
@@ -2168,11 +2638,13 @@ class Files(FileList):
 
     # ----- going around -----
 
-    def go(self, place, focus=None, quiet=False, keep=True, then=None, otherwise=None):
+    def go(self, place, focus=None, quiet=False, keep=True, then=None, otherwise=None, later=False, line=None):
         """Show another folder. place: a path, an address, or "trash:///".
-        then is done once it is there, otherwise when it can't be read."""
-        self.asked += 1
-        mine = self.asked
+        then is done once it is there, otherwise when it can't be read.
+        later: it was asked for a while ago, and keys are for the old list.
+        line: the one it is on, if nobody knows yet whether it is a folder.
+        A file is opened then, and a folder as Enter does it (open)."""
+        mine, known = self.ask_anew(), self.reads
         if place.startswith("trash:"):
             self.arrive(place, None, focus, quiet, keep, then)
             return
@@ -2181,53 +2653,235 @@ class Files(FileList):
             path = file.get_path()
             if not path or not os.path.exists(path):
                 self.connect_to(file, lambda path: mine == self.asked and
-                                self.go(path, focus, quiet, keep, then, otherwise))
+                                self.go(path, focus, quiet, keep, then, otherwise, later=True))
                 return
             place = path
         place = os.path.abspath(os.path.expanduser(place))
         called = os.path.basename(place) or place
 
-        def failed(why_not):
-            self.say(f"Couldn't open {called}: {why_not}")
-            if otherwise:
+        def begin():
+            """A new window is in its folder from the start, also while that
+            is still being read. There is no other one that it could stay in,
+            and what is done in it (a new folder, Control+V) belongs there."""
+            nonlocal known
+            self.first = (mine, place, arrived, failed)
+            self.folder = Gio.File.new_for_path(place)
+            self.name_it(quiet=True)
+            self.status.set_text("Reading.")
+            self.read_first()
+            known = self.reads
+
+        def failed(trouble):
+            nonlocal place, focus
+            if self.first and place == self.place_here() and (isinstance(trouble, NotADirectoryError) or (
+                    isinstance(trouble, FileNotFoundError) and focus == place)):
+                # Another program asked for a file, or for something that is
+                # gone (open_window). Then its folder is shown.
+                place, focus = os.path.dirname(place), place
+                begin()
+                return
+            self.expect_no_more(mine)
+            if line and isinstance(trouble, NotADirectoryError):
+                super(Files, self).open(line)
+                return
+            words, there = f"Couldn't open {called}: {why(trouble)}.", self.get_visible()
+            if there:
+                self.say(words)
+            else:
+                self.unheard = words
+            if self.first == () or self.first and place == self.place_here():
+                # The first folder of a new window: that has to be somewhere.
+                if there and not self.expecting():
+                    self.turn_keys()
+                self.arrive(os.path.expanduser("~"), None, None, not there, False, None)
+            elif otherwise and mine == self.asked:
                 otherwise()
+                if is_slow(place):
+                    self.turn_keys()      # (going there has ended it)
+
+        def arrived(rows):
+            if line and load_settings().get("each_window"):
+                self.expect_no_more(mine)
+                self.another(place)
+                return
+            # (again: something was done while it was read, maybe in there.)
+            again, unexpected = self.reads > known, rows is not None and not self.expecting()
+            if self.expecting(mine):
+                self.ahead = 0
+            if unexpected:
+                self.turn_keys()
+            self.arrive(place, rows, focus, quiet, keep, then, again)
+            if unexpected:
+                self.turned = time.monotonic()      # from now on it can be heard
+            self.hand_on()
         if not is_slow(place):
             try:
                 with os.scandir(place):
                     pass
             except OSError as e:
-                failed(f"{e.strerror}.")
+                failed(e)
                 return
-            self.arrive(place, None, focus, quiet, keep, then)
+            arrived(None)
             return
-        self.read_far(place, lambda rows: self.arrive(place, rows, focus, quiet, keep, then), failed)
+        if not later:
+            self.ahead = mine
+            GLib.timeout_add(100, self.leave_keyboard, mine)
+        if self.first == ():
+            begin()
+            return
+        self.read_far(place, lambda: mine == self.asked, arrived, failed)
 
-    def read_far(self, place, done, failed):
-        """Read a slow folder (a server, a cloud account) in the
-        background. Said when it takes
-        long; an answer that came too late (something else was asked for
-        meanwhile) is dropped."""
-        mine, sort, hidden, first = self.asked, self.sort, self.hidden, folders_first()
-        waiting = GLib.timeout_add(1200, lambda: self.say("Still reading.") and False)
+    def ask_anew(self):
+        """From now on something else is wanted than what may be on its way.
+        Gives the number of that."""
+        if not self.handing:
+            self.waiting.clear()      # those were for a folder that isn't wanted any more
+        self.asked += 1
+        self.turned = 0
+        self.take_keyboard()
+        return self.asked
+
+    def leave_keyboard(self, number):
+        """While a slow folder is on its way, the list that is still shown is
+        without the keyboard: Linda looks in a list for the letters that are
+        typed there, and it would look in the old one. In no list they come
+        here, and wait for the new one like the other keys (hold_back)."""
+        if number == self.asked and self.expecting() and self.view.is_focus():
+            self.set_focus(None)
+        return False
+
+    def expecting(self, number=None):
+        """Whether that folder (number: of its go; the last one that was
+        asked for, if not given) is a slow one on its way."""
+        return self.ahead == (number or self.asked)
+
+    def expect_no_more(self, number, forget=True):
+        """It doesn't come, or takes long: from here on keys are for the
+        list that is there. What was typed for it is forgotten, or (if not
+        forget) done now."""
+        if self.expecting(number):
+            self.ahead = 0
+            if forget:
+                self.waiting.clear()
+                self.turn_keys()
+            else:
+                self.take_keyboard()
+                self.hand_on()
+
+    def turn_keys(self):
+        """All at once keys are for another list: for the old one again, as
+        the new one takes long, or for the new one, when it comes after all.
+        What is typed in the same breath was meant for the other one, so it
+        isn't done (hold_back). Until the keys were quiet for half a second,
+        the list is without the keyboard (see leave_keyboard). Then it is
+        said again what such a key has cut off."""
+        def quiet():
+            if self.turned and time.monotonic() - self.turned > 0.5:
+                self.turned = 0
+                if self.missed:
+                    self.say(self.status.get_text())
+                self.take_keyboard()
+            return self.turned > 0
+        self.turned, self.missed = time.monotonic(), False
+        if self.view.is_focus():
+            self.set_focus(None)
+        GLib.timeout_add(100, quiet, priority=GLib.PRIORITY_LOW)
+
+    def take_keyboard(self):
+        """The list has the keyboard again."""
+        if self.get_focus() is None:
+            self.view.grab_focus()
+
+    def read_first(self):
+        """Read the first folder of a new window, or read it again: what is on
+        its way may be older than what was done there since. It is wanted
+        until there is a folder, whatever else is asked for meanwhile."""
+        self.reads += 1
+        number, (_, place, arrived, failed) = self.reads, self.first
+        self.read_far(place, lambda: bool(self.first) and number == self.reads and not self.found, arrived, failed)
+
+    def read_far(self, place, wanted, done, failed, then=None, quiet=False, look=None):
+        """Read a slow folder (a server, a cloud account) in the background, or
+        what else look() gives. Said when it takes long (not if quiet: nobody
+        asked for it). An answer that came too late (wanted() says so:
+        something else was asked for meanwhile) is dropped. then(read) is done
+        last, in any case; read: whether there was an answer to show."""
+        how, waiting, mine, begun = (self.sort, self.hidden, folders_first()), [0], self.asked, time.monotonic()
+
+        def still(at_first=False):
+            # Now and then, as in a search: silence would sound as if it had
+            # stopped. But not into what is done in another window meanwhile.
+            waiting[0] = 0
+            if wanted() and not self.over:
+                waiting[0] = GLib.timeout_add_seconds(8, still)
+                # (A new window has no lines yet, so nothing there can be for the wrong one.)
+                self.expect_no_more(mine, forget=not self.first or mine != self.first[0])
+                if at_first or self.is_active():
+                    self.say("Still reading.")
+            return False
+        if not quiet:
+            waiting[0] = GLib.timeout_add(1200, still, True)
 
         def finish(rows, trouble):
-            GLib.source_remove(waiting) if GLib.main_context_default().find_source_by_id(waiting) else None
-            if mine == self.asked:
+            if waiting[0]:
+                GLib.source_remove(waiting[0])
+                waiting[0] = 0
+            here, over_it = wanted() and not self.over, Gtk.grab_get_current()
+            if here and over_it and window_of(over_it) is self and (
+                    self.first or place != self.place_here() or isinstance(over_it, Gtk.MenuShell)):
+                # A menu or a dialog is open. What is chosen there is for the
+                # folder and the line that were there when it was opened. (The
+                # same folder, read again, only waits for a menu: a dialog has
+                # its line, and in Preferences the new order should be heard.)
+                GLib.timeout_add(100, finish, rows, trouble)
+                return False
+            if here and not trouble and how != (self.sort, self.hidden, folders_first()):
+                # Another order was chosen meanwhile, or hidden files.
+                self.read_far(place, wanted, done, failed, then, quiet, look)
+                return False
+            if self.is_gone(place, begun):
+                trouble = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))      # it was read before that
+            if here:
                 failed(trouble) if trouble else done(rows)
+            if then:
+                then(here and not trouble)
             return False
+
+        def names(paths):
+            """The service has to send each shortcut, one after another. What
+            isn't there in 2 seconds is called as before, or as its file if
+            nobody knows yet. If it then has another name, the folder is read
+            again."""
+            def read():
+                for path in paths:
+                    try:
+                        name = shortcut_name(path)
+                    except Exception:
+                        name = None
+                    self.called[path] = name or self.called.get(path)     # (as before, if it can't be read now)
+            if not paths:
+                return {}
+            asked = Question(read)
+            asked.join(2)
+            got = {path: self.called.get(path) for path in paths}
+            asked.then(lambda: any(self.called[path] != got[path] for path in paths) and self.fill_again(place))
+            return got
 
         def work():
             try:
-                rows, trouble = server_rows(place, sort, hidden, first), None
+                rows, trouble = look() if look else server_rows(place, *how, names), None
             except OSError as e:
-                rows, trouble = None, why(e)
+                rows, trouble = None, e
             GLib.idle_add(finish, rows, trouble)
         threading.Thread(target=work, daemon=True).start()
 
-    def arrive(self, place, rows, focus, quiet, keep, then):
-        """Show the folder that go() found."""
-        here = "trash:///" if self.trash else self.folder.get_path()
-        if keep and not quiet and here != place:
+    def arrive(self, place, rows, focus, quiet, keep, then, again=False):
+        """Show the folder that go() found. again: read it once more, as
+        there can be changes that rows doesn't have yet."""
+        here, came = self.place_here(), not self.first
+        self.note_tab()           # the last moment before it is left: one could go on in its list until now
+        self.first = None
+        if keep and not quiet and here != place and came:
             self.before.append(here)
             self.after.clear()
         self.trash = place.startswith("trash:")
@@ -2236,26 +2890,38 @@ class Files(FileList):
         self.picked.clear()
         self.typed = ""
         self.view.get_selection().unselect_all()
-        if self.trash or not is_slow(place):
+        if self.trash or not is_far(place):
             self.watch()
         elif self.monitor is not None:
             self.monitor.cancel()
             self.monitor = None
-        if rows is None:
-            self.fill()
-        else:
-            self.show_rows(rows)
-        if len(self.store):
-            self.view.set_cursor(Gtk.TreePath(0), None, False)
-        if focus:
-            self.go_to(focus)
-        name = self.name()
-        title = name[0].upper() + name[1:]
-        self.heading(title, title if self.trash else
-                     f"{title}: {unquote(self.folder.get_uri()) if is_far(place) else place}", quiet)
+        try:
+            if rows is None:
+                self.fill()
+            else:
+                self.show_rows(rows)
+                if again or self.monitor is not None:
+                    self.fill()       # once more: for what changed after it was read and before it was watched
+            if len(self.store):
+                self.put_on(Gtk.TreePath(0))
+            if focus:
+                self.go_to(focus)
+        finally:
+            # Also when there is a name that GTK can't show: without the keyboard, no key would work any more.
+            # (Not the first folder of a new window, when another one was asked for there.)
+            if not self.expecting() and not self.turned:
+                self.take_keyboard()
+        self.name_it(quiet)
         if then:
             then()
         self.fill_go()
+
+    def name_it(self, quiet=False):
+        """The name of the folder: for the window, above the list, and said."""
+        name, place = self.name(), self.place_here()
+        title = name[0].upper() + name[1:]
+        self.heading(title, title if self.trash else
+                     f"{title}: {unquote(self.folder.get_uri()) if is_far(place) else place}", quiet)
 
     def heading(self, title, line, quiet=False):
         self.set_title(f"{title} - Files")
@@ -2465,19 +3131,18 @@ class Files(FileList):
         self.say(f"Deleting {what}.")
 
         def work():
-            trouble = None
+            gone, trouble = [], None
             for name, path in files:
                 try:
                     remove_one(path)
+                    gone.append(path)
                 except OSError as e:
                     trouble = trouble or f"Couldn't delete {name}: {why(e)}."
 
             def done():
                 self.picked.clear()
-                self.fill()
-                self.say(trouble or f"Deleted {what}.")
-                return False
-            GLib.idle_add(done)
+                self.show_done(trouble or f"Deleted {what}.", gone=gone)
+            GLib.idle_add(self.after_menu, done)
         threading.Thread(target=work, daemon=True).start()
 
     # ----- searching -----
@@ -2489,8 +3154,7 @@ class Files(FileList):
         text = self.ask_name("Find files", f"Part of the _name, in {self.name()} and the folders in it:", "", "_Find")
         if not text:
             return
-        self.asked += 1
-        mine, place = self.asked, self.folder.get_path()
+        mine, place = self.ask_anew(), self.folder.get_path()
         words = text.lower().split()
         self.say("Searching. Escape stops it.")
         ticks = GLib.timeout_add_seconds(8, lambda: mine == self.asked and (self.say("Still searching.") or True))
@@ -2503,11 +3167,11 @@ class Files(FileList):
             if not rows:
                 self.say(f"Nothing with {text} in its name was found.")
                 return False
-            self.found = (text, rows)
+            self.found = (text, rows, any(map(is_slow, {os.path.dirname(path) for _, path in rows})))
             self.picked.clear()
             self.view.get_selection().unselect_all()
             self.show_rows(rows)
-            self.view.set_cursor(Gtk.TreePath(0), None, False)
+            self.put_on(Gtk.TreePath(0))
             self.show_found()
             return False
         threading.Thread(target=lambda: GLib.idle_add(
@@ -2528,8 +3192,27 @@ class Files(FileList):
         """A drive came or went: if this folder was on it, go home."""
         path = self.folder.get_path()
         self.fill_go()
-        if not self.trash and path and not os.path.isdir(path):
-            self.go(os.path.expanduser("~"))
+
+        def leave():
+            if self.place_here() == path and not self.over:
+                self.go(os.path.expanduser("~"))
+                if is_slow(path):
+                    self.turn_keys()
+            return False
+
+        def look():
+            try:
+                os.stat(path)
+            except OSError as e:
+                # (A service that can't be reached just now gives other errors. Its folder isn't gone.)
+                if not is_slow(path) or e.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENOTCONN):
+                    GLib.idle_add(leave)
+        if self.trash or not path or self.over:
+            return
+        if is_slow(path):             # one that doesn't answer must not hold up the window
+            threading.Thread(target=look, daemon=True).start()
+        else:
+            look()
 
     def type_place(self):
         dialog = Gtk.Dialog(title="Go to a folder", transient_for=self, modal=True)
@@ -2556,13 +3239,14 @@ class Files(FileList):
             return
         if row[1].startswith(TRASHED):
             self.put_back()
-        elif os.path.isdir(row[1]):
-            if load_settings().get("each_window"):
-                self.another(row[1])
-            else:
-                self.go(row[1])
-        else:
+            return
+        folder = is_folder(*row)
+        if folder is False:
             super().open()
+        elif folder and load_settings().get("each_window"):
+            self.another(row[1])
+        else:
+            self.go(row[1], line=None if folder else row)       # (None: nobody knows yet. It is tried.)
 
     # ----- windows and tabs -----
 
@@ -2572,17 +3256,17 @@ class Files(FileList):
     def folder_here(self):
         """The folder on the line, or else the one that is shown."""
         row = self.selected()
-        if row and not self.trash and os.path.isdir(row[1]):
+        if row and not self.trash and is_folder(*row) is not False:     # (None: nobody knows yet)
             return row[1]
         return self.place_here()
 
-    def fitting(self, path):
-        if not os.path.isdir(path):
-            return super().fitting(path)
+    def fitting(self, name, path):
+        if not is_folder(name, path):
+            return super().fitting(name, path)
         return [("Open in a _separate window", lambda: self.another(path), Gdk.KEY_Return,
                  Gdk.ModifierType.CONTROL_MASK),
                 ("Open in anothe_r tab", lambda: self.new_tab(path), Gdk.KEY_Return,
-                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK), *super().fitting(path)]
+                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK), *super().fitting(name, path)]
 
     def each_window(self):
         """The switch in the View menu: every folder in a window of its own."""
@@ -2598,9 +3282,8 @@ class Files(FileList):
     def show_tab(self, tab, closing=False):
         """Bring a tab to the front, a new one too. Nothing changes until its
         folder is there: one that can't be read leaves you where you are."""
-        leaving, row = self.front, self.selected()
-        leaving.place = self.place_here()
-        leaving.on, leaving.found = row[1] if row else None, self.found
+        leaving = self.front
+        self.note_tab()
 
         def there():
             if tab not in self.tabs:
@@ -2610,6 +3293,8 @@ class Files(FileList):
             self.front, self.before, self.after = tab, tab.before, tab.after
             if tab.found:
                 self.found = tab.found
+                if tab.found[2]:          # at once, as far as it is known here; then the service says it
+                    self.show_rows([row for row in tab.found[1] if not self.is_gone(row[1])])
                 self.fill()
                 self.go_to(tab.on)
                 self.show_found(quiet=True)
@@ -2622,9 +3307,19 @@ class Files(FileList):
         def home():
             tab.place, tab.on, tab.found = os.path.expanduser("~"), None, None
             self.show_tab(tab, closing)
+        if tab is self.front:             # back to it, from one that is on its way
+            self.ask_anew()
+            there()
+            return
         # A tab whose folder is gone (a drive was taken out) goes home.
         known = tab in self.tabs and tab.place != os.path.expanduser("~")
         self.go(tab.place, focus=tab.on, quiet=True, keep=False, then=there, otherwise=home if known else None)
+        self.turning = self.asked, tab, closing
+
+    def note_tab(self):
+        """What the tab in front shows, for when it comes to the front again."""
+        row = self.selected()
+        self.front.place, self.front.on, self.front.found = self.place_here(), row[1] if row else None, self.found
 
     def new_tab(self, place=None):
         self.show_tab(Tab(place or self.folder_here()))
@@ -2633,30 +3328,110 @@ class Files(FileList):
         if len(self.tabs) < 2:
             self.say("There is only this one tab. Control+T makes another.")
             return
-        self.show_tab(self.tabs[(self.tabs.index(self.front) + step) % len(self.tabs)])
+        # From the one that is on its way, so that a slow one can be passed by.
+        tab, closing = self.on_its_way()
+        tab = self.tabs[(self.tabs.index(tab or self.front) + step) % len(self.tabs)]
+        self.show_tab(tab, closing and tab is not self.front)
+
+    def on_its_way(self):
+        """The tab that was asked for and isn't there yet, and whether the
+        one in front is closed then."""
+        number, tab, closing = self.turning
+        return (tab, closing) if number == self.asked and tab in self.tabs and tab is not self.front else (None, False)
 
     def close_tab(self):
-        """Control+W: this tab, and with the last one the window."""
+        """Control+W: this tab, and with the last one the window. The next
+        tab comes to the front, or else the one before. Again, while that one
+        is on its way: another one."""
         if len(self.tabs) < 2:
-            self.close()
+            self.destroy()        # (close() does it a moment later: a Delete typed right behind it was still for here)
             return
         at = self.tabs.index(self.front)
-        self.show_tab(self.tabs[at + 1 if at + 1 < len(self.tabs) else at - 1], closing=True)
+        others = [*self.tabs[at + 1:], *reversed(self.tabs[:at])]
+        tab, closing = self.on_its_way()
+        self.show_tab(others[(others.index(tab) + 1) % len(others) if closing else 0], closing=True)
 
     # ----- the list -----
 
-    def fill(self):
-        if self.found:
+    def lines(self):
+        """What the list shows, as it was read: [(name, path)]."""
+        return [(row[0].removesuffix(PICKED), row[1]) for row in self.store]
+
+    def changed(self, made, gone):
+        """A slow folder shows at once what was done there, so that the next
+        key is for the right file. Reading it again can take long; that comes
+        after it, and brings the order if it isn't the one by name."""
+        self.gone.update(dict.fromkeys(gone, time.monotonic()))
+        for name, path in made:
+            self.gone.pop(path, None)       # (moved to where it was, or renamed back)
+            if path in self.called:
+                self.called[path] = name
+        if self.over:
+            return
+        here = self.folder.get_path()
+        if self.found and self.found[2]:
+            self.shown = self.reads       # an answer that is still on its way is older
+            self.show_rows([row for row in self.lines() if not any(f"{row[1]}/".startswith(f"{path}/") for path in gone)])
+        elif not (self.trash or self.found or self.first) and is_slow(here):
+            first, old = folders_first(), {*gone, *(path for _, path in made)}
+            rows = [row for row in self.lines() if row[1] not in old]
+            rows += [(name, path) for name, path in made if os.path.dirname(path) == here
+                     and (self.hidden or not is_hidden(os.path.basename(path)))]
+            if self.sort == "name":
+                rows.sort(key=lambda row: (first and not says_folder(*row), row[0].lower()))
+            self.shown = self.reads       # an answer that is still on its way is older
+            self.show_rows(rows)
+        self.fill()
+
+    def is_gone(self, path, since=0.0):
+        """Whether it, or a folder that it was in, was taken away here since then."""
+        return any(when > since and f"{path}/".startswith(f"{gone}/") for gone, when in self.gone.items())
+
+    def fill(self, then=None):
+        found = self.found
+        there = (lambda: [row for row in found[1] if os.path.lexists(row[1])]) if found else None
+        if found and not found[2]:
             self.filling = 0
-            self.show_rows([row for row in self.found[1] if os.path.lexists(row[1])])
+            self.show_rows(there())
+            if then:
+                then(True)
             return False
-        if not self.trash and is_slow(self.folder.get_path()):
+        if self.first and not found:
             self.filling = 0
-            self.read_far(self.folder.get_path(), self.show_rows,
-                          lambda why_not: self.say(f"Couldn't read the folder: {why_not}"))
+            self.read_first()
+            if then:
+                then(None)
+            return False
+        if not found:
+            self.first = None     # it is in the folder that is listed now
+        if found or not self.trash and is_slow(self.folder.get_path()):
+            self.filling = 0
+            self.reads += 1
+            here, number = self.folder, self.reads
+
+            def still_here():
+                # Not when this folder was left, or something else is shown in it: what a search found.
+                return self.folder is here and self.found is found
+
+            def wanted():
+                return still_here() and number > self.shown
+
+            def done(rows):
+                self.shown = number
+                if rows != self.lines():
+                    self.show_rows(rows)
+
+            def failed(trouble):
+                self.say(f"Couldn't read the folder: {why(trouble)}.")
+
+            def ended(read):
+                # If a newer answer was quicker, that one is shown.
+                if then and not self.over:
+                    then(read or (number <= self.shown if still_here() else None))
+            self.read_far(here.get_path(), wanted, done, failed, ended, quiet=then is None, look=there)
             return False
         if not self.trash:
-            return super().fill()
+            return super().fill(then)
         self.filling = 0
         keep = self.selected()
         model, it = self.view.get_selection().get_selected()
@@ -2682,7 +3457,9 @@ class Files(FileList):
         place = next((n for n, row in enumerate(self.store) if keep and row[1] == keep[1]),
                      min(was_at, len(self.store) - 1))
         if len(self.store):
-            self.view.set_cursor(Gtk.TreePath(place), None, False)
+            self.put_on(Gtk.TreePath(place))
+        if then:
+            then(True)
         return False
 
     def put_back(self):
@@ -2861,7 +3638,8 @@ class Files(FileList):
         for name, kind in (("Do_cuments", "DOCUMENTS"), ("Down_loads", "DOWNLOAD"), ("_Music", "MUSIC"),
                            ("_Pictures", "PICTURES"), ("_Videos", "VIDEOS")):
             path = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + kind))
-            if path and os.path.isdir(path) and path != os.path.expanduser("~"):
+            # (A shortcut into a cloud account is not asked about: this is done for each folder that opens.)
+            if path and path != os.path.expanduser("~") and (is_slow(path) or os.path.isdir(path)):
                 out.append((name, path))
         out.append(("_Trash", "trash:///"))
         for name, what in self.drive_rows() if drives else []:
@@ -3009,13 +3787,15 @@ class Files(FileList):
         dialog.destroy()
 
     def show_hidden(self):
-        self.hidden = not self.hidden
-        self.fill()
-        self.say("Hidden files are shown." if self.hidden else "Hidden files are left out.")
+        self.hidden = hidden = not self.hidden
+        words = "Hidden files are shown." if hidden else "Hidden files are left out."
+        self.fill(lambda read: read is not False and self.hidden == hidden and self.say(words))
+
+    def last_lines(self):
+        return [("Read the folder _again", self.again, Gdk.KEY_F5, 0)]
 
     def again(self):
-        self.fill()
-        self.say(f"Read again: {things(len(self.store))}.")
+        self.fill(lambda read: read and self.say(f"Read again: {things(len(self.store))}."))
 
     def another(self, place=None):
         new = Files(self.get_application(), place or self.place_here())
@@ -3025,10 +3805,67 @@ class Files(FileList):
         self.show_all()
         to_front(self)
         self.view.grab_focus()
-        drives = "" if self.found else self.drives_said()
-        if drives:
+        words = f"{self.unheard} {'' if self.found else self.drives_said()}".strip()
+        self.unheard = ""
+        if words:
             # After the screen reader has read the window itself.
-            GLib.timeout_add(1500, lambda: self.say(drives.strip()) and False)
+            GLib.timeout_add(1500, lambda: (self.over or self.say(words)) and False)
+
+    def hold_back(self, _win, event):
+        """A slow folder was just asked for, and it isn't there yet. What is
+        typed now is for that one (Enter, Down, Delete, a menu), not for the
+        list that is still shown, so it waits for it: until it is there, or
+        until it is said that it takes long. Only what has nothing to do with
+        either of them works at once. (Not if something else was typed before
+        it, or if it is for a tab that is on its way.)
+        And what was typed for another list than the one that is there now
+        (turn_keys) isn't done."""
+        waits = self.expecting() or self.handing and self.waiting and event.time > self.handed
+        if is_modifier(event.keyval) or not waits and not self.turned:
+            return False
+        control, alt = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.MOD1_MASK
+        pressed = (Gdk.keyval_name(event.keyval) or "").lower(), int(event.state & HELD)
+        if not self.waiting and self.turning[0] != self.asked and pressed in {
+                ("f1", 0), ("home", alt), ("p", alt), ("h", alt), ("h", control), ("comma", control), ("w", control)}:
+            return self.get_focus() is None and self.key(self.view, event)    # (see leave_keyboard)
+        if not waits:
+            self.turned, self.missed = time.monotonic(), True
+            return True
+        later = Gtk.get_current_event()
+        if later.type != Gdk.EventType.KEY_PRESS:       # F10 from alt_opens_menus, when Alt was let go
+            later = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            later.key.window, later.key.keyval, later.key.send_event = self.get_window(), event.keyval, True
+            later.key.time = event.time
+            later.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
+        # In the order they were typed, also one that waited before.
+        bisect.insort(self.waiting, later, key=lambda waits: waits.key.time)
+        return True
+
+    def hand_on(self):
+        """What was typed for a slow folder, now that it is there. Nothing
+        that is typed meanwhile comes before it. And what comes after Enter
+        or Escape waits until that is done: in a dialog the button stays
+        pressed for a quarter of a second, or it closes a moment later, and
+        until then it would take the next key."""
+        keyboard = Gdk.Display.get_default().get_default_seat().get_keyboard()
+
+        def some():
+            if self.expecting() or not self.waiting:
+                self.handing, self.handed = False, 0
+                return False
+            if self.get_group().get_current_device_grab(keyboard):
+                return True
+            done = False
+            while self.waiting and not done:
+                event = self.waiting.pop(0)
+                self.handed = event.key.time
+                event.put()
+                done = event.key.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape) \
+                    and not event.key.state & HELD
+            return True
+        if self.waiting and not self.handing:
+            self.handing = True
+            GLib.timeout_add(10, some, priority=GLib.PRIORITY_LOW)
 
     def key(self, view, event):
         name = Gdk.keyval_name(event.keyval)
@@ -3070,6 +3907,27 @@ class Files(FileList):
                 self.not_here()
                 return True
         return super().key(view, event)
+
+
+# What can be held with a key.
+HELD = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SHIFT_MASK
+        | Gdk.ModifierType.SUPER_MASK)
+
+
+def window_of(widget):
+    """The window that a menu or a dialog was opened in."""
+    while widget is not None:
+        found = widget
+        widget = widget.get_attach_widget() if isinstance(widget, Gtk.Menu) else \
+            widget.get_transient_for() if isinstance(widget, Gtk.Window) else widget.get_parent()
+    return found
+
+
+def is_modifier(key):
+    """Whether it is Shift, Control, Alt and the like. (The event's own
+    is_modifier is always 0 in Python.)"""
+    return (Gdk.KEY_Shift_L <= key <= Gdk.KEY_Hyper_R or Gdk.KEY_ISO_Lock <= key <= Gdk.KEY_ISO_Level5_Lock
+            or key in (Gdk.KEY_Mode_switch, Gdk.KEY_Num_Lock))
 
 
 def alt_opens_menus(win):
@@ -3136,17 +3994,17 @@ def show_in_folder(app):
             if folder in done and method == "ShowItems":
                 continue        # several files of one folder: one window
             done.add(folder)
-            window = open_window(app, file, inside=False)
-            if method == "ShowItemProperties" and window.selected():
-                GLib.idle_add(lambda w=window: w.properties() and False)
+            open_window(app, file, inside=False, then=(lambda window: window.selected() and window.properties())
+                        if method == "ShowItemProperties" else None)
     node = Gio.DBusNodeInfo.new_for_xml(SHOW_ITEMS)
     bus.register_object("/org/freedesktop/FileManager1", node.interfaces[0], asked, None, None)
     Gio.bus_own_name_on_connection(bus, "org.freedesktop.FileManager1", Gio.BusNameOwnerFlags.NONE, None, None)
 
 
-def open_window(app, file, inside=True):
+def open_window(app, file, inside=True, then=None):
     """A window for a folder, or for the folder a file is in, on that file
-    (inside=False: on a folder too, instead of in it)."""
+    (inside=False: on a folder too, instead of in it). then(window) is done
+    once the folder is there."""
     path = file.get_path()
     scheme = file.get_uri_scheme()
     if scheme in ("computer", "network"):
@@ -3157,10 +4015,10 @@ def open_window(app, file, inside=True):
         if scheme == "network":
             GLib.idle_add(lambda: window.new_server() and False)
         return window
-    into = not path or (inside and os.path.isdir(path))
-    window = Files(app, file.get_uri() if not path else path if into else os.path.dirname(path))
-    if not into:
-        window.go_to(path)
+    # (For a slow one the answer could take long, and all windows would wait
+    # for it. If it is a file after all, that is seen when it is read: go.)
+    into = not path or (inside and (is_slow(path) or os.path.isdir(path)))
+    window = Files(app, file.get_uri() if not path else path if into else os.path.dirname(path), path, then)
     window.present_now()
     return window
 
