@@ -911,6 +911,48 @@ try:
     check(wait(lambda: any(f"{web} is closed." in x for x in said_since(mark)), 10),
           "Close the selected account closes it, and says so", repr(said_since(mark)))
     dismiss()
+    # An FTP server: the protected way is chosen, and the password is secret.
+    check(tab_to("Add a cloud account"), "Tab reaches Add a cloud account again")
+    key("space")
+    time.sleep(1.5)
+    xdo("type", "--delay", "30", "ftp server")
+    key("Return")
+    time.sleep(0.8)
+    key("Return")
+    to_window("^Add FTP server")
+    check(wait(lambda: name_of(last_focus()).startswith("Name for this account"), 10),
+          "the form for an FTP server opens", last_focus())
+    names = []
+    for words in ("ftp.example", None, "kevin", "sesame"):
+        key("Tab")
+        names.append(name_of(last_focus()))
+        if words:
+            xdo("type", "--delay", "20", words)
+    for _ in range(2):
+        key("Tab")
+        names.append(name_of(last_focus()))
+    check(names == ["Server name or address", "Port (leave it at 21 unless the server uses "
+                    "another one)", "User name", "Password",
+                    "How it is protected: Protected (FTPS), if the server has it",
+                    "Start in which folder of the account (leave empty for its top)"],
+          "Tab goes through its boxes, by name, and protected is chosen", repr(names))
+    key("alt+p")
+    check(name_of(last_focus()) == names[4], "Alt+P goes to how it is protected", last_focus())
+    key("Down")
+    check(name_of(last_focus()) == "How it is protected: Protected from the start (FTPS, port 990)",
+          "Down reads the next way", last_focus())
+    key("Down")
+    check(name_of(last_focus()) == "How it is protected: Not protected: others on the way can "
+          "read the password", "and the last says what it means", last_focus())
+    key("Up")
+    key("Up")
+    key("Return")
+    made = "rclone config create FTP-server ftp host=ftp.example port=21 user=kevin explicit_tls=true"
+    check(wait(lambda: made in calls(), 20), "Enter adds it, protected", calls()[-500:])
+    check(wait(lambda: "--user start sona-cloud@FTP-server.service" in calls(), 20),
+          "in the Cloud folder, as every account")
+    check("sesame" not in calls(), "the password is on no command line")
+    dismiss()
     stop(m)
 
     # ----- Family: Sona Kids' tiles -----
