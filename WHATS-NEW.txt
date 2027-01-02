@@ -10,6 +10,12 @@ says.
 January 2, 2027
 ---------------
 
+- ARSS 1.9.1 adds 260 TV stations in 26 more countries. Press Alt+3,
+  choose Television, then open Country. ARSS remembers your last station
+  in each of the 27 countries. Backspace takes you from programme details
+  to the list and from the list to the station and date controls.
+  With the new layout, press Tab once from RSS or Podcasts to reach your
+  subscriptions. You can move the filter above the list in Settings.
 - The Killer and Mega City are no longer in Sona, and their game servers on
   sonalinux.com have been shut down. If you had either installed, your
   computer leaves it out at its next update, and your saved files stay in
