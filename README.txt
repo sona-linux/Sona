@@ -452,6 +452,10 @@ Insert. Most NVDA commands work the same, for example:
 - Control: stop speaking.
 - Linda+1: input help. While it is on, pressing a key tells you what it
   does instead of doing it. Press Linda+1 again to turn it off.
+- Linda+R: read the words in a picture, or in a window that tells Linda
+  nothing. The arrow keys move through what she found, and Escape goes
+  back. In KDE, Linda+Shift+R reads the whole window in front. It reads
+  English, and only what is in sight on the screen.
 - Linda+Alt+A: say the last reply of Claude Code or Codex again. Pressed
   twice, it opens in a window you can read with the arrow keys. With
   Orca it is Orca+Alt+A (Orca's key is Insert).

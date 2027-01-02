@@ -2463,6 +2463,18 @@
           kidsWhole = made ./. { sona.kids.enable = true; sona.kids.users = [ "sona" ]; };
           kidsFlags = lib.filter (l: l != "") (lib.splitString "\n" kidsWhole.services.xserver.config);
           kidsFlagSections = lib.length (lib.filter (l: lib.hasInfix "Section \"ServerFlags\"" l) kidsFlags);
+          # The choices of desktops that leave Linda without the program she
+          # reads the words on the screen with.
+          withoutTesseract = lib.attrNames (lib.filterAttrs
+            (_: cfg: !builtins.elem "tesseract" (namesIn cfg))
+            {
+              "no desktop choice" = deskNone;
+              "the Sona desktop alone" = deskSona;
+              "MATE alone" = deskMate;
+              "KDE alone" = deskKde;
+              "LinDeck Classic alone" = deskLindeck;
+              "KDE and Sona Kids" = deskKidsCfg;
+            });
           desktopsChecked =
             assert lib.assertMsg (deskNone.sona.desktops.installed == [ "sona" "mate" ]
                 && deskNone.services.xserver.desktopManager.mate.enable
@@ -2517,6 +2529,8 @@
             assert lib.assertMsg (builtins.elem "sona" deskKidsCfg.sona.desktops.installed
                 && deskKidsCfg.services.displayManager.defaultSession == "sona")
               "Sona Kids accounts lost the Sona desktop when KDE was chosen";
+            assert lib.assertMsg (withoutTesseract == [ ])
+              "Linda+R cannot read the words on the screen, because Tesseract (sona.nix) is missing, with: ${lib.concatStringsSep "; " withoutTesseract}";
             assert lib.assertMsg (kidsFlagSections == 1
                 && lib.hasInfix "\"DontZap\" \"on\"" kidsWhole.services.xserver.config
                 && lib.hasInfix "\"DontVTSwitch\" \"on\"" kidsWhole.services.xserver.config)

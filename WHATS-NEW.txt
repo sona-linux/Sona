@@ -37,6 +37,12 @@ January 2, 2027
   and a Delete right after it moved the wrong file to the trash. And if a
   copy ends while a menu is open, what you choose in the menu is still done
   with the file that you opened it on.
+- Linda can read the words in a picture, or in a window that tells her
+  nothing, whichever desktop you use. Press Linda+R, and move through what
+  she found with the arrow keys; Escape goes back. In KDE, Linda+Shift+R
+  reads the whole window in front. So can what builds on her reading, such
+  as VisionClaw. The program for it was missing on computers that have MATE,
+  which most have, and on those with KDE alone. It reads English.
 
 
 January 1, 2027

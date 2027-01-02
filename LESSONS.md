@@ -1145,6 +1145,12 @@ a virtual machine.
   first-start setup sets ConditionPathExists=! on display-manager and on
   Fenrir, rather than ordering them after itself. It runs Type=simple, so
   the start of the computer is not held up waiting for a person to type.
+- mateParts in sona-desktop.nix is installed only on a computer without MATE:
+  it holds what MATE's own module would bring. tesseract was in it, for the
+  Desktop's menu and for Linda+R, so most computers had none. Nothing said
+  so, except Linda when Linda+R was pressed. What every desktop needs goes in
+  sona.nix. Found on January 2, 2027. The check of the desktops in flake.nix
+  looks for tesseract now.
 - A person's settings can't be put back while they are logged in: Linda,
   the desktop and Sona's programs write theirs back when they close, so
   the old ones return at the log out. Reset this computer (reset.nix,

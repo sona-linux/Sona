@@ -193,11 +193,10 @@ let
     atril
     engrampa
     # What the Desktop's menu does with a file (sona-desktop, fitting): the
-    # text of a PDF, the sound of a film, the words in a picture (English
-    # only: every language of tesseract is about 1 GB).
+    # text of a PDF and the sound of a film. (The words in a picture:
+    # tesseract, in sona.nix.)
     poppler-utils
     ffmpeg-headless
-    (tesseract.override { enableLanguages = [ "eng" ]; })
     eom
     mate-terminal
     pluma

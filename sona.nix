@@ -1279,6 +1279,10 @@ in
     (pkgs.writeTextDir "share/doc/sona/how-sona-works.txt" (builtins.readFile ./HOW-SONA-WORKS.txt))
     # Linda, from its own flake (sona-linda above).
     sona-linda
+    # What Linda+R reads the words on the screen with, in a picture or in a
+    # window that gives her nothing. The Desktop's menu reads pictures with
+    # it too. English only: every language of tesseract is about 1 GB.
+    (pkgs.tesseract.override { enableLanguages = [ "eng" ]; })
     # eSpeak NG's own commands, espeak and espeak-ng. Programs that speak by
     # running "espeak" need them: RetroArch's menu reading (accessibility
     # on) was silent without (December 21, 2026).
