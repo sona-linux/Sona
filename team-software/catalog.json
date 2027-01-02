@@ -153,12 +153,12 @@
   },
   "arss": {
     "name": "ARSS",
-    "about": "a reader for RSS and Atom feeds with a podcast player and a Czech TV and radio guide",
+    "about": "an accessible RSS and Atom reader with a podcast player, TV listings for 27 countries and a Czech radio guide",
     "by": "Pavel Vlček",
-    "version": "1.8.2",
+    "version": "1.9.1",
     "repo": "vlcekapps/arss-linux",
-    "rev": "b98d64bf957aa55ed5d1fce71c988adba19049f5",
-    "hash": "sha256-svSID1eDlfvoK8uc37QZbDutYTGTCVXyKgM4h+4tDp8=",
+    "rev": "c04e0db0c7e9182dfb738c3122232f5e261bc76b",
+    "hash": "sha256-sQHO4baUb4bNDyZD/XFK9kJhm88jbMv/GQ4EHHP3h50=",
     "commands": [
       "arss"
     ]
