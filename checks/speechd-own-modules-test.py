@@ -211,7 +211,8 @@ class Commands:
         if cmd == ["spd-say", "-O"]:
             return done(cmd, 0, "OUTPUT MODULES\n" + "".join(n + "\n" for n in self.loaded)
                         if self.answers else "", "")
-        if cmd == ["systemctl", "--user", "reload", "speech-dispatcher.service"]:
+        if cmd in (["systemctl", "--user", "reload", "speech-dispatcher.service"],
+                   ["systemctl", "--user", "stop", "speech-dispatcher.service"]) or cmd[0] == "pkill":
             return done(cmd, 0, "", "")
         unknown.append(list(cmd))
         return done(cmd, 127, "", "")
@@ -219,11 +220,14 @@ class Commands:
     def reloads(self):
         return sum(c[2:3] == ["reload"] for c in self.ran)
 
+    def restarts(self):
+        return sum(c[2:3] == ["stop"] for c in self.ran)
 
-def reload_with(commands):
+
+def reload_with(commands, *first):
     sm.subprocess = commands
     try:
-        return sm.speechd_reload_changed()
+        return sm.speechd_reload_changed(*first)
     finally:
         sm.subprocess = subprocess
 
@@ -269,6 +273,31 @@ with open(sm.SPEECHD_USER, "w") as f:
 c = Commands(loaded=["espeak-ng"])
 check("settings that name no engine: nothing is asked or done",
       reload_with(c) is False and c.ran == [])
+
+# An engine of their own comes while Speech Dispatcher runs, and goes again.
+os.remove(sm.SPEECHD_USER)
+if os.path.exists(sm.SPEECHD_CHOICES):
+    os.remove(sm.SPEECHD_CHOICES)
+with open(system, "w") as f:
+    f.write(sona_engines)
+own_engine = os.path.join(sm.SPEECHD_OWN_MODULES, "space-generic.conf")
+os.makedirs(sm.SPEECHD_OWN_MODULES, exist_ok=True)
+open(own_engine, "w").close()
+first = sm.speechd_refresh()
+c = Commands(loaded=["openevv", "espeak-ng"])
+check("the first engine of their own: one that runs started with the system's file, so it is restarted",
+      first is True and reload_with(c, first) is True and c.restarts() == 1 and c.reloads() == 0)
+again = sm.speechd_refresh()
+c = Commands(active=False)
+check("the personal file is new only once, and one that isn't running is left alone",
+      again is False and reload_with(c, True) is False and c.restarts() == 0)
+os.remove(own_engine)
+gone = sm.speechd_refresh()
+c = Commands(loaded=["openevv", "espeak-ng", "space-generic"])
+check("the last one taken away: the file that runs reads stays, with Sona's engines in it",
+      gone is False and sm.speechd_registered(user_lines()) == ["openevv", "espeak-ng"], str(user_lines()))
+check("and it reads its settings again, with every connection kept",
+      reload_with(c, gone) is True and c.reloads() == 1 and c.restarts() == 0)
 check("no other command was run", unknown == [], str(unknown))
 check("the real commands are back afterwards", sm.subprocess is subprocess)
 

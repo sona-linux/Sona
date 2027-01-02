@@ -30,6 +30,7 @@ support|Get Support|Ask a Sona helper, the developer or a sighted helper for hel
 games|Set Up an Audio Game|Windows audio games, each set up so Linda reads them|applications-games|Game;
 all-software|Get Software|Find, install and remove programs, like an app store|system-software-install|Settings;System;
 installed|Installed Programs|Programs you have added, and removing them|system-software-install|Settings;System;
+packages|Package Files|Install a downloaded package file, whatever Linux it is made for|system-software-install|Settings;System;
 datetime|Date and Time|The time zone, the clock and setting the time|preferences-system-time|Settings;System;
 desktops|Desktops|Which desktop starts: Sona's own, MATE, KDE or LinDeck Classic|preferences-desktop|Settings;DesktopSettings;
 shortcuts|Keyboard Shortcuts|Sona's keys, and keys of your own|preferences-desktop-keyboard-shortcuts|Settings;DesktopSettings;

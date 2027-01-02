@@ -1067,7 +1067,19 @@ in
     // {
     # PDFs open in Atril, the document viewer.
     "application/pdf" = "atril.desktop";
-  } // lib.optionalAttrs (with config.sona.desktops; sona || mate || lindeck) {
+  }
+    # Package files of any common Linux open in Sona Manager, which installs
+    # them (sona-tools/package-files/sona-package.desktop). A .nix file with
+    # settings in it goes on to the text editor.
+    // lib.genAttrs [
+      "application/vnd.debian.binary-package" "application/x-deb" "application/x-debian-package"
+      "application/x-rpm" "application/x-redhat-package-manager"
+      "application/vnd.appimage" "application/x-iso9660-appimage"
+      "application/vnd.snap" "application/vnd.flatpak" "application/vnd.flatpak.ref"
+      "application/x-sona-arch-package" "application/x-sona-void-package"
+      "application/x-sona-nix-closure" "text/x-nix"
+    ] (t: "sona-package.desktop")
+    // lib.optionalAttrs (with config.sona.desktops; sona || mate || lindeck) {
     # Folders open in Sona Files. (In KDE, in its own file manager.)
     "inode/directory" = "sona-files.desktop";
   } // lib.optionalAttrs (have "postroom") {
@@ -1077,8 +1089,9 @@ in
   };
 
   # AppImages (single-file programs from websites) run when opened, like on
-  # other Linux systems. Sona Manager's Advanced Software category has
-  # "Run an AppImage" too.
+  # other Linux systems, where a program is simply started (a terminal). Sona
+  # Files opens them in Sona Manager, which installs them or runs them as they
+  # are (Package Files). Its Advanced Software has "Run an AppImage" too.
   programs.appimage = {
     enable = have "appimage";
     binfmt = true;

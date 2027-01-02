@@ -176,6 +176,11 @@ means a free hidden display number such as :91 or :93, never :0.
   cut off. "sona speech-refresh" does that when the engines it has are
   not the ones named (speechd_reload_changed). New engines need no
   restart, and a restart drops every connection.
+  It reads the same file again, the one it started with, and looks for no
+  other. One that started with /etc's doesn't see a personal
+  speechd.conf made since, so that needs a restart after all; and one that
+  started with the personal file ends every engine and stays silent when
+  that file is gone. So the personal file is never deleted.
 - Speech Dispatcher's speed was measured on December 22, 2026, in a
   private sound system with a null output (section 3), ten times each,
   from the SPEAK command to the first sound. OpenEVV, as Sona sets it up:
@@ -1235,6 +1240,40 @@ a virtual machine.
   /etc/nixos. Without a key, the two copies stop every later update on that
   computer: "The option ... is already declared". With it, NixOS takes one
   of them. Nobody can add it later to a copy that is already out there.
+- Never put a package somebody gives out (NAME.nix-closure.xz) into the
+  store with "nix-store --import" as root. Nix then takes the store path
+  the file claims, without a signature. Somebody can work out the path of
+  the next sona-manager, put their own files under it, and the next update
+  runs them as root. "nix-store --store FOLDER --import" and then "nix
+  store make-content-addressed --from FOLDER PATH" needs no root, and a
+  path made from its contents can't be claimed (sona_package_files.py,
+  _make_closure).
+- The store paths a "nix build --print-out-paths" gives stand at the start
+  of a line. The ones with spaces before them are what it is going to
+  fetch or build: taken as results, they put compilers into a profile.
+- buildFHSEnv runs a program of another Linux as it is, also in a check in
+  Nix's sandbox (checks/package-files-build-test.nix). Names of files in an
+  archive are somebody else's words: put "--" before one that is given
+  to bsdtar, or a file called --use-compress-program=... runs a command.
+- A program built for another Linux can hold a copy of some of a library's
+  data (an ELF COPY relocation; readelf -r shows R_X86_64_COPY). NixOS's Qt
+  doesn't look at such copies, so Debian's Qt programs end at once with
+  NixOS's Qt, and run with Debian's. So all of Qt comes from the program's
+  own Linux, or none of it (sona_package_files.py, names and _missing).
+- The list of which NixOS program has which library comes from a
+  nix-index, and that is made from another day's nixpkgs: its icu was
+  icu76, ours is icu78, and Debian's programs ask for libicui18n.so.76.
+  tools/package-libraries.py compares the versions. Look at the program
+  itself too: "starts" has to mean that its window is there.
+- Java and GTK 2 tell a screen reader nothing by themselves. GTK 2 needs
+  GTK_MODULES=gail:atk-bridge and Debian's libgail-common (nixpkgs has
+  retired GTK 2). Java needs Debian's libatk-wrapper-java-jni, which starts
+  /usr/bin/xprop and dbus-send and stays silent without them. A package
+  only recommends both, so "what it needs" doesn't bring them
+  (sona_package_files.py, _java_bridge). Measured on January 1, 2027: jEdit
+  0 objects before and 677 after, Pidgin 91, XSane 10.
+- unsquashfs 4.7.5 ends with a crash when it is given two patterns, on some
+  AppImages (Audacity 4). Ask for one at a time.
 
 
 ## 8. Updates, GitHub and the store of ready-built parts

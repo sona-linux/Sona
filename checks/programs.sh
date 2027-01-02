@@ -56,7 +56,7 @@ done < <(find . -type f \
   -not -name LICENSE -not -name '*.lock' -not -path './checks/vm-test.py' \
   -not -path './checks/touch-test.py' -not -path './checks/login-test.py' -not -path './checks/braille-test.py' \
   -not -path './checks/kids-test.py' -not -path './checks/desktop-keys-test.py' \
-  -not -path './checks/files-servers-test.py' \
+  -not -path './checks/files-servers-test.py' -not -path './checks/package-files-vm-test.py' \
   -not -path './checks/studio-keys-test.py' -not -path './checks/mud-keys-test.py' \
   -not -path './checks/sound-editor-keys-test.py' -not -path './checks/telegram-keys-test.py' -not -path './checks/assist-login-test.py' \
   -not -path './checks/assist-desk-test.py' -not -path './checks/reset-keep-test.py' -not -path './checks/reset-everything-test.py' -not -path './checks/first-start-graphical-test.py' \
@@ -66,7 +66,7 @@ done < <(find . -type f \
   -not -path './checks/claude-desktop-test.py' -not -path './checks/cloud-place-vm-test.py' -not -path './checks/readable-programs-test.py' \
   -not -path './teamtalk-bot/*' -not -path './daily-updater/*' -print0 | sort -z)
 # (checks/vm-test.py, checks/touch-test.py, checks/login-test.py, checks/braille-test.py, checks/kids-test.py,
-# checks/desktop-keys-test.py, checks/files-servers-test.py, checks/studio-keys-test.py, checks/mud-keys-test.py,
+# checks/desktop-keys-test.py, checks/files-servers-test.py, checks/package-files-vm-test.py, checks/studio-keys-test.py, checks/mud-keys-test.py,
 # checks/sound-editor-keys-test.py, checks/telegram-keys-test.py, checks/assist-login-test.py, checks/assist-desk-test.py, checks/reset-keep-test.py, checks/reset-everything-test.py,
 # checks/first-start-graphical-test.py and
 # checks/teamtalk-test.py, checks/kde-test.py, checks/file-systems-test.py, checks/desktop-switch-test.py, checks/lindeck-test.py, checks/virtual-machines-test.py,

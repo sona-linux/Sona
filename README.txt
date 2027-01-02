@@ -3653,6 +3653,10 @@ shortcuts for those same buttons.
   (or Delete) removes any program, including core parts of Sona (after a
   warning first). Enter on a removed program puts it back. Try it (or T)
   runs one.
+- Package Files: install a program from a file you downloaded, whatever
+  Linux it was made for, and see, open and remove the ones you installed
+  that way (see Package files, below). Enter on one says all about it, and
+  Delete removes it.
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
 - Recommended Services (Alt+M): see Services below.
@@ -3929,6 +3933,77 @@ Telegram is under Internet and chat in Get Software. It detects your
 screen reader whether you install it or choose Try. To turn this off,
 open Telegram's Settings, then Advanced, and choose "Disable screen
 reader mode".
+
+Package files
+-------------
+
+Many programs are not in Get Software, but their makers give out a file
+for other Linuxes. Press Enter on such a file in Sona Files, or
+choose Install a package file in Sona Manager (on Get Software and on
+Package Files). Sona Manager says what the file is and asks. Then it makes
+a package for Sona of it, in the background, installs it, and offers to
+open it. Nothing has to be typed in a terminal.
+
+It takes:
+
+- .deb (Debian, Ubuntu, Mint), .rpm (Fedora, Red Hat, openSUSE), and
+  packages of Arch (.pkg.tar.zst), Void (.xbps) and Slackware (.txz)
+- AppImages, snaps and Flatpaks. A Flatpak needs Flatpak to be on
+  (Services), and is installed by Flatpak itself.
+- Packages made for Sona and NixOS: NAME.nix-closure.xz, a Nix recipe (.nix),
+  or a folder or archive with a flake.nix. A .nix file with settings in it,
+  such as those in /etc/nixos, opens in the text editor as before.
+- An archive (.tar.gz, .zip and others) with a ready-made program, or one
+  such package, in it. Enter still opens archives in the archive manager:
+  for these, use Install a package file.
+
+How it works: the program is not changed. It runs in a view of the files
+where its own files, and the libraries it asks for, are where other Linuxes
+have them. Those libraries come from NixOS, so the first time can download
+a few hundred megabytes. If the package needs another package, such as a game
+its sounds, download that one into the same folder first: it is found there
+and installed with it. Installing a newer file takes the place of the old one.
+
+It is for your account only, and needs no password. The package's own setup
+scripts are never run, and nothing of it runs as the administrator. So a
+program that needs a service for the whole computer, or a driver, does not
+work this way, and Sona Manager says so. It also says when a library is
+missing that NixOS doesn't have, and which package has it, if it can tell:
+download that one into the same folder, and open the file again. Packages
+for other processors, source code, installers that end in .run or .sh, and
+Alpine's and Android's .apk files are turned down, with the reason.
+
+Linda and Orca read these programs as they read others: windows made with
+GTK, Qt or wxWidgets, and programs built on Chrome or Firefox. Programs made
+with Java, and older ones made with GTK 2, need a part more, which few files
+bring. Some kinds of windows tell a screen reader nothing, on any Linux: those
+made with Tk, FLTK, Motif or Xaw.
+Sona Manager says so and asks before it installs one. There are programs
+that draw their windows themselves, such as Sublime Text and many games, and
+that can't be seen from outside: there only the window's title is said. A few
+draw only a part themselves: jEdit's menus and dialogs are read, but not the
+text you write in it.
+
+A speech engine for Speech Dispatcher in a package is set up too: choose it
+in Speech, for Linda, Orca and every other program that talks. Sona's own
+engines stay as they are: a package's espeak-ng is there as espeak-ng-2. In
+the same way, a command that Sona has already stays Sona's in a terminal,
+unless it is the program you installed.
+
+A program from an archive runs in a folder of its own in your home folder
+(.local/share/sona/package-files), because games save there. Removing the
+program leaves only what it saved.
+
+Nobody at Sona checks these files. A program can read and change your files,
+so install only what you trust. Updates don't update these programs:
+install the newer file when there is one.
+
+In a terminal:
+
+    sona package install FILE
+    sona package look FILE
+    sona package list
+    sona package remove NAME
 
 Community programs
 ------------------

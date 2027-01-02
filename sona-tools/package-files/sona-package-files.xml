@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The kinds of package files that the desktop's own list doesn't know, so
+     that the file manager opens them with Sona Manager (sona-package.desktop)
+     and not as an archive. Installed by sona-tools.nix. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sona-arch-package">
+    <comment>Arch Linux package</comment>
+    <icon name="package-x-generic"/>
+    <glob pattern="*.pkg.tar.zst" weight="80"/>
+    <glob pattern="*.pkg.tar.xz" weight="80"/>
+    <glob pattern="*.pkg.tar.gz" weight="80"/>
+  </mime-type>
+  <mime-type type="application/x-sona-void-package">
+    <comment>Void Linux package</comment>
+    <icon name="package-x-generic"/>
+    <glob pattern="*.xbps" weight="80"/>
+  </mime-type>
+  <mime-type type="application/x-sona-nix-closure">
+    <comment>Package for Sona and NixOS</comment>
+    <icon name="package-x-generic"/>
+    <glob pattern="*.nix-closure" weight="80"/>
+    <glob pattern="*.nix-closure.xz" weight="80"/>
+    <glob pattern="*.nix-closure.zst" weight="80"/>
+    <glob pattern="*.nix-closure.gz" weight="80"/>
+  </mime-type>
+  <mime-type type="text/x-nix">
+    <comment>Nix file</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.nix" weight="60"/>
+  </mime-type>
+  <mime-type type="application/vnd.appimage">
+    <comment>AppImage program</comment>
+    <glob pattern="*.appimage"/>
+    <glob pattern="*.AppImage"/>
+  </mime-type>
+</mime-info>

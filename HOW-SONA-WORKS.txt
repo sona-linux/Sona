@@ -117,6 +117,9 @@ Other things Sona Manager does by calling NixOS's own tools:
   - Update everything: nix flake update in /etc/nixos (new Sona, NixOS and
     Linda), then nixos-rebuild. Before that it shows WHATS-NEW.txt from the
     new Sona, read with nix flake prefetch.
+  - Package files made for other Linuxes (.deb, .rpm and others): has Nix
+    make a package of the files in them (nix build, with nixpkgs'
+    buildFHSEnv), then nix profile add, for that person only.
   - Failed services: systemctl list-units --failed.
   - Cleaning: NixOS's own garbage collection of old versions.
 

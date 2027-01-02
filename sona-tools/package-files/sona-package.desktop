@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Manager (install a package)
+Comment=Install a program from a package file: .deb, .rpm, Arch, AppImage, snap, Flatpak, Nix and Sona
+Exec=sona gui --package %F
+Icon=system-software-install
+Terminal=false
+NoDisplay=true
+Categories=System;
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-debian-package;application/x-rpm;application/x-redhat-package-manager;application/vnd.appimage;application/x-iso9660-appimage;application/vnd.snap;application/vnd.flatpak;application/vnd.flatpak.ref;application/x-sona-arch-package;application/x-sona-void-package;application/x-sona-nix-closure;text/x-nix;

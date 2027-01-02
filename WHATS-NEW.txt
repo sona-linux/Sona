@@ -27,6 +27,21 @@ January 1, 2027
   selected account. In a terminal: sona cloud. Nothing changes for accounts
   you have already: they stay in the Cloud folder and work as before, until
   you change them.
+- Package files from the internet install with Enter. Download a program for
+  any common Linux, press Enter on the file in Sona Files or on the Desktop,
+  and Sona Manager opens, says what it is, and installs it, with no terminal.
+  It takes .deb (Debian, Ubuntu), .rpm (Fedora, Red Hat, openSUSE), Arch, Void
+  and Slackware packages, AppImages, snaps, Flatpaks, packages made for Sona
+  and NixOS (.nix-closure.xz, .nix), and archives with a ready-made program in
+  them. Sona Manager makes a package for Sona of it, for your account only. A
+  speech engine in one is there for every screen reader (Speech, in Sona
+  Manager). To see them, open them or remove them: Sona Manager, Package
+  Files. In a terminal: sona package. Nobody at Sona checks these files, so
+  install only what you trust. Not every one works: Sona Manager says so when
+  something it needs is missing, and when its windows are of a kind that no
+  screen reader can read. An AppImage can also be run without
+  installing it. To open such files with another program instead, choose it
+  with Open With in the Menu key's menu. By Josh Kennedy.
 - Infovox 330, new voices for Linda, Orca and Fenrir: sixteen of them, in
   American and British English, Danish, Dutch, Finnish, French, German,
   Icelandic, Italian, Norwegian, Spanish and Swedish. It is the original

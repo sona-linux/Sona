@@ -276,17 +276,17 @@ try:
 
     # ----- the Tab stops -----
     seen = []
-    for _ in range(8):
+    for _ in range(9):
         key("Tab")
         seen.append(here())
     check(seen[0] == "Recommended", "Tab goes from the search box to Kinds of software",
           repr(seen))
     check(", Recommended" in seen[1] or ", Made by the Sona team" in seen[1],
           "then Programs, on one of Sona's picks", repr(seen))
-    check(seen[2:6] == ["Details, to install or remove it", "Pick or unpick the selected one",
-                        "Install picked programs", "Advanced..."],
+    check(seen[2:7] == ["Details, to install or remove it", "Pick or unpick the selected one",
+                        "Install picked programs", "Advanced...", "Install a package file..."],
           "then the buttons, without the community's", repr(seen))
-    check(seen[7] == SEARCH, "then the categories, and the search box again", repr(seen))
+    check(seen[8] == SEARCH, "then the categories, and the search box again", repr(seen))
 
     # ----- browse a kind: down to Games, Enter -----
     key("Tab")

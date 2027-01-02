@@ -1580,6 +1580,66 @@
             };
             testScript = builtins.readFile ./checks/desktop-keys-test.py;
           };
+          # A package file of another Linux, opened with Enter in Sona Files,
+          # installed, opened and removed, with Linda reading. It takes the
+          # internet, which "nix build" doesn't give it, so it is run by hand
+          # (checks/package-files-vm-test.py):
+          #     nix build .#sona-package-files-test.driver && ./result/bin/nixos-test-driver
+          sona-package-files-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-package-files";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testMachine ];
+              };
+              virtualisation.memorySize = 6144;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 16384;
+              # What is installed goes on the disk, and not into the memory.
+              virtualisation.writableStoreUseTmpfs = false;
+              # As on an installed Sona (lib.nixosSystem does this): this
+              # system's own nixpkgs in /etc/nix/registry.json.
+              nix.registry.nixpkgs.flake = nixpkgs;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere" "-device intel-hda" "-device hda-output,audiodev=nowhere"
+              ];
+              # A .deb as Debian's own dpkg makes it: a program with a window.
+              environment.etc."space-game.deb".source = pkgs.runCommand "space-game.deb"
+                { nativeBuildInputs = [ pkgs.dpkg ]; } ''
+                mkdir -p p/DEBIAN p/usr/games p/usr/share/applications p/usr/share/space-game
+                printf '%s\n' 'Package: space-game' 'Version: 1.0' 'Architecture: all' \
+                  'Maintainer: Nobody <nobody@example.org>' 'Depends: zenity' 'Description: A made-up game' > p/DEBIAN/control
+                echo 'This came out of a Debian package.' > p/usr/share/space-game/words
+                printf '%s\n' '#!/bin/bash' \
+                  'exec zenity --info --title "Space Game" --text "$(cat /usr/share/space-game/words)"' > p/usr/games/space-game
+                printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Space Game' 'Exec=space-game' > p/usr/share/applications/space-game.desktop
+                chmod 755 p/usr/games/space-game
+                dpkg-deb --root-owner-group -b p $out
+              '';
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                (pkgs.writeShellScriptBin "sona-test-loudness" ''
+                  ${pkgs.sox}/bin/sox "$1" -n stat 2>&1 | ${pkgs.gawk}/bin/awk '/RMS +amplitude/ { print $3 }'
+                '')
+                pkgs.xdotool
+              ];
+            };
+            testScript = builtins.readFile ./checks/package-files-vm-test.py;
+          };
           # Sona Files with real servers, FTP, FTPS and SFTP, and Linda
           # reading (checks/files-servers-test.py).
           #     nix build -L .#sona-files-servers-test
@@ -2469,6 +2529,8 @@
             assert lib.assertMsg (!builtins.elem "caja-with-extensions" (namesIn deskMate)
                 && !builtins.elem "caja-with-extensions" (namesIn deskNone)
                 && deskNone.xdg.mime.defaultApplications."inode/directory" == "sona-files.desktop"
+                # Package files open in Sona Manager.
+                && deskNone.xdg.mime.defaultApplications."application/vnd.debian.binary-package" == "sona-package.desktop"
                 && !(deskKde.xdg.mime.defaultApplications ? "inode/directory"))
               "Caja is back in MATE, or folders don't open in Sona Files (in KDE, in KDE's own)";
             assert lib.assertMsg (deskMate.services.xserver.desktopManager.mate.enable
@@ -2567,7 +2629,8 @@
           # the shell scripts pass shellcheck, the JSON files are valid,
           # and no merge markers are left in a file (checks/programs.sh).
           programs = pkgs.runCommand "sona-programs-check"
-            { nativeBuildInputs = [ pkgs.python3 pkgs.python3Packages.pyflakes pkgs.shellcheck pkgs.git pkgs.procps ]; }
+            { nativeBuildInputs = [ pkgs.python3 pkgs.python3Packages.pyflakes pkgs.shellcheck pkgs.git pkgs.procps
+                pkgs.libarchive pkgs.zstd pkgs.squashfsTools pkgs.python3Packages.pyyaml ]; }
             ''
               bash ${./checks/programs.sh} ${sonaTestRoot}
               # Programs that come with Sona and can be removed and put back
@@ -2642,6 +2705,11 @@
               # left out but found by a search, Sona's picks first, Control+J
               # (checks/software-categories-test.py).
               python3 ${./checks/software-categories-test.py} ${sonaTestRoot}
+              # Package Files: packages of other Linuxes, made up here: what
+              # each says, what it needs, what becomes of it, installing and
+              # removing (checks/package-files-test.py; the window is in the
+              # package-files check).
+              python3 ${./checks/package-files-test.py} ${sonaTestRoot}
               # How notifications are turned into the words that are
               # spoken and listed (checks/notify-test.py).
               python3 ${./checks/notify-test.py} ${sonaTestRoot}
@@ -3367,6 +3435,27 @@
                 ${pkgs.dbus}/bin/dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
                 ${python}/bin/python3 ${./checks/manager-no-terminal-test.py} $t/tree \
                 ${pkgs.xvfb}/bin/Xvfb ${pkgs.xdotool}/bin/xdotool $t/work $t/standins $t/etc
+              touch $out
+            '';
+          # Package Files in Sona Manager, with the keyboard on a hidden
+          # display (checks/package-files-window-test.py), and two packages
+          # of another Linux that Nix really builds and runs here
+          # (checks/package-files-build-test.nix).
+          #     nix build -L .#checks.x86_64-linux.package-files
+          package-files =
+            let python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ps.pyyaml ]);
+            in pkgs.runCommand "sona-package-files-check" {
+              nativeBuildInputs = [ pkgs.dbus pkgs.libarchive pkgs.zstd pkgs.squashfsTools ];
+              GI_TYPELIB_PATH = lib.concatMapStringsSep ":" (x: "${x}/lib/girepository-1.0")
+                [ pkgs.gtk3 pkgs.pango.out pkgs.gdk-pixbuf pkgs.atk pkgs.harfbuzz pkgs.glib.out pkgs.gobject-introspection ];
+              XDG_DATA_DIRS = "${pkgs.adwaita-icon-theme}/share:${pkgs.hicolor-icon-theme}/share:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}";
+            } ''
+              mkdir -p $TMPDIR/t/run $TMPDIR/t/home
+              XDG_RUNTIME_DIR=$TMPDIR/t/run HOME=$TMPDIR/t/home \
+                dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
+                ${python}/bin/python3 ${./.}/checks/package-files-window-test.py ${./.} \
+                ${pkgs.xvfb}/bin/Xvfb ${pkgs.xdotool}/bin/xdotool $TMPDIR/t
+              cat ${import ./checks/package-files-build-test.nix { inherit pkgs; }}
               touch $out
             '';
           # The Main Menu's "Open on the NVIDIA card" (sona-menu), typed on a

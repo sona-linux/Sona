@@ -102,6 +102,10 @@ Terminal:
                          the Sona team, for your account only: community
                          list, search WORDS, install NAME, remove NAME,
                          update [NAME], and submit REPO to add your own
+    sona package         programs from a package file, whatever Linux it is
+                         made for (.deb, .rpm, Arch, AppImage, snap, Flatpak,
+                         Nix and Sona packages), for your account: package
+                         install FILE, look FILE, list, remove NAME
     sona gui             open the Sona Manager window (also: no command)
 
 Sona keeps your choices across updates in /etc/nixos/sona-apps.json and
@@ -241,6 +245,10 @@ MANAGER_TOPICS = [
      "submit a program share my program publish add my program catalog not checked"),
     ("installed", "Installed Programs",
      "add or remove programs uninstall remove apps installed software programs"),
+    ("packages", "Package Files",
+     "package files install a file downloaded package deb debian ubuntu rpm fedora red hat "
+     "opensuse arch pacman appimage snap flatpak nix closure void slackware tar.gz convert "
+     "install from a file downloads website"),
     ("defaults", "Default Programs",
      "default apps default browser default email file associations open with"),
     ("games", "Audio Games",
@@ -3814,6 +3822,43 @@ def community_module():
 
 
 COMMUNITY = None
+
+
+class OwnParts:
+    """This program itself, for a part of it in a file of its own, under
+    whatever name it was loaded (the tests load it under their own)."""
+
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+def package_files_module():
+    """sona_package_files.py: programs from package files, made for any
+    common Linux (Package Files, sona package). Loaded once."""
+    global PACKAGE_FILES
+    if PACKAGE_FILES is None:
+        import importlib.machinery
+        import importlib.util
+        here = os.path.dirname(os.path.realpath(__file__))
+        for path in (os.path.join(here, "..", "share", "sona", "sona_package_files.py"),
+                     os.path.join(here, "sona_package_files.py")):
+            if os.path.exists(path):
+                loader = importlib.machinery.SourceFileLoader("sona_package_files", path)
+                spec = importlib.util.spec_from_loader("sona_package_files", loader)
+                module = importlib.util.module_from_spec(spec)
+                loader.exec_module(module)
+                module.manager = OwnParts()
+                PACKAGE_FILES = module
+                break
+        else:
+            raise RuntimeError("The part of Sona Manager for package files is missing.")
+    return PACKAGE_FILES
+
+
+PACKAGE_FILES = None
 
 
 def session_keys_call(method, args=None):
@@ -7855,6 +7900,9 @@ def installed_rows(words=(), mine_only=False, include_core=False):
         for r in extra_removed():
             if all(w in r.lower() for w in words):
                 rows.append((r, f"{r}, removed; Enter picks it to put it back"))
+    files = package_files_module()
+    rows += [("package:" + name, label) for name, label in files.rows(files.remembered())
+             if all(w in (name + " " + label).lower() for w in words)]
     return rows
 
 
@@ -11153,17 +11201,20 @@ def write_speechd(choices):
     """Your personal speechd.conf: the system's, which knows where this
     version's engines are, plus your choices. Rewritten after every change
     and every update (home.nix), because a copy of an older system file
-    points at engines the weekly cleanup deletes."""
+    points at engines the weekly cleanup deletes.
+    Once there, the file stays, also when nothing in it is your own any
+    more: a running speech-dispatcher that started with it reads no other,
+    and with the file gone it ends every engine and says nothing.
+    True if there was no such file before (speechd_reload_changed)."""
     os.makedirs(os.path.dirname(SPEECHD_CHOICES), exist_ok=True)
     with open(SPEECHD_CHOICES, "w") as f:
         json.dump(choices, f, indent=2)
         f.write("\n")
     system = read(SPEECHD_SYSTEM).splitlines()
     own = speechd_own_modules(speechd_registered(system))
-    if not choices and not own:
-        if os.path.exists(SPEECHD_USER):
-            os.remove(SPEECHD_USER)
-        return
+    first = not os.path.exists(SPEECHD_USER)
+    if first and not choices and not own:
+        return False
     os.makedirs(os.path.dirname(SPEECHD_USER), exist_ok=True)
     lines = [ln for ln in system
              if not (ln.split(None, 1)[:1] and ln.split(None, 1)[0] in choices)]
@@ -11174,6 +11225,7 @@ def write_speechd(choices):
         lines.append(f'{k} "{v}"' if k == "DefaultVoiceType" else f"{k} {v}")
     with open(SPEECHD_USER, "w") as f:
         f.write("\n".join(lines) + "\n")
+    return first
 
 
 def set_speechd(values):
@@ -11204,12 +11256,17 @@ def set_speechd(values):
             else:
                 choices[k] = str(v)
         write_speechd(choices)
-    # Restart speech-dispatcher so it reads the change. (pkill -x can't
-    # match it: its process name is longer than the 15 letters pkill sees.)
-    # Each step gets ten seconds at most. This runs in Sona Manager's
-    # window itself, and a speech-dispatcher that hangs as it stops (the
-    # system waits a minute and a half for it) held the window all that
-    # time, silent.
+    speechd_restart()
+
+
+def speechd_restart():
+    """Stop speech-dispatcher so it reads the change: it starts again with
+    the next thing said. (pkill -x can't match it: its process name is
+    longer than the 15 letters pkill sees.)
+    Each step gets ten seconds at most. This runs in Sona Manager's
+    window itself, and a speech-dispatcher that hangs as it stops (the
+    system waits a minute and a half for it) held the window all that
+    time, silent."""
     for cmd in (["systemctl", "--user", "stop", "speech-dispatcher.service"],
                 ["pkill", "-u", str(os.getuid()), "-f", "bin/speech-dispatcher"],
                 ["pkill", "-u", str(os.getuid()), "-f", "speech-dispatcher-modules/sd_"]):
@@ -11320,13 +11377,34 @@ def speechd_voice_label(engine, voice_type):
 
 def speechd_refresh():
     """After an update: rebuild the personal file from the new system one.
-    Only a file Sona Manager wrote: the person's own is left as it is."""
+    Only a file Sona Manager wrote: the person's own is left as it is.
+    True if there was no personal file before (speechd_reload_changed)."""
     if speechd_own_file():
         speechd_own_file_modules()
-        return
+        return False
     if (os.path.exists(SPEECHD_USER) or os.path.exists(SPEECHD_CHOICES)
             or speechd_own_modules(speechd_registered(read(SPEECHD_SYSTEM).splitlines()))):
-        write_speechd(speechd_choices())
+        return write_speechd(speechd_choices())
+    return False
+
+
+def speechd_forget(engines):
+    """These engines were taken away. When one was the default, the system's
+    own default is that again."""
+    def one(words):
+        return len(words) == 2 and words[0] == "DefaultModule" and words[1].strip().strip('"') in engines
+    if speechd_own_file():
+        lines = read(SPEECHD_USER).splitlines()
+        kept = [ln for ln in lines if not one(ln.split(None, 1))]
+        if kept != lines:
+            with open(SPEECHD_USER, "w") as f:
+                f.write("\n".join(kept) + "\n")
+        return
+    choices = speechd_choices()
+    if choices.get("DefaultModule") in engines:
+        for key in ("DefaultModule", "DefaultVoiceType"):
+            choices.pop(key, None)
+        write_speechd(choices)
 
 
 def speechd_own_file_modules():
@@ -11345,7 +11423,7 @@ def speechd_own_file_modules():
             f.write("\n".join(new) + "\n")
 
 
-def speechd_reload_changed():
+def speechd_reload_changed(first=False):
     """A running speech-dispatcher reads its settings only when it starts.
     So an engine added since (DECtalk PC, DECtalk, the Retro voices, added
     in Sona Manager or by an update) was missing from Linda's Speech
@@ -11357,6 +11435,10 @@ def speechd_reload_changed():
     when it isn't running (it is never started for this), when it already
     has the engines its settings name, or when it was told once already for
     these same engines (one that can't load is not tried at every update).
+    first: the personal settings file is new (speechd_refresh). One that
+    runs already started with the system's file, and told to read again it
+    reads that one again. So it is restarted, as after a choice on the
+    Speech page.
     True if it was told."""
     path = SPEECHD_USER if os.path.exists(SPEECHD_USER) else SPEECHD_SYSTEM
     wanted = set(speechd_registered(read(path).splitlines()))
@@ -11380,11 +11462,15 @@ def speechd_reload_changed():
     if set(lines[1:]) - {"espeak-ng-fallback", "dummy"} == wanted:
         return False
     engines = " ".join(sorted(wanted))
-    if read(SPEECHD_RELOADED) == engines:
+    if read(SPEECHD_RELOADED) == engines and not first:
         return False
     try:
-        told = subprocess.run(["systemctl", "--user", "reload", "speech-dispatcher.service"],
-                              capture_output=True, timeout=10).returncode == 0
+        if first:
+            speechd_restart()
+            told = True
+        else:
+            told = subprocess.run(["systemctl", "--user", "reload", "speech-dispatcher.service"],
+                                  capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
     if told:
@@ -15962,6 +16048,12 @@ def cli(argv):
     if not argv or argv[0] in ("gui", "window"):
         tab = argv[argv.index("--tab") + 1] if "--tab" in argv[:-1] else None
         fix = argv[argv.index("--fix") + 1] if "--fix" in argv[:-1] else None
+        if "--package" in argv[:-1]:
+            # A package file opened in the file manager.
+            files = [os.path.abspath(f) for f in argv[argv.index("--package") + 1:]]
+            if len(files) == 1 and open_nix_settings(files[0]):
+                return 0
+            return run_gui(tab="packages", files=files)
         return run_gui(update="--update" in argv, tab=tab, fix=fix)
     if argv[0] == "support":
         return run_gui(tab="support")
@@ -16024,6 +16116,13 @@ def cli(argv):
         except (RuntimeError, OSError) as e:
             print(f"Error: {e}")
             return 1
+    if argv[0] == "package":
+        # For this person only, as Sona Community's programs: never as root.
+        if os.geteuid() == 0:
+            print("Programs from package files are installed for one person. Run this as "
+                  "yourself, without sudo.")
+            return 2
+        return package_files_module().cli(argv[1:])
     if argv[0] == "mic-effects":
         mod = mic_effects_module()
         if mod is None:
@@ -16439,8 +16538,7 @@ def cli(argv):
                 return code
             print(restore_user(args[0], log))
         elif cmd == "speech-refresh":
-            speechd_refresh()
-            speechd_reload_changed()
+            speechd_reload_changed(speechd_refresh())
         elif cmd == "desktop":
             # Which desktops this computer has, and which starts
             # (desktops.nix). The Sona desktop or MATE is each person's
@@ -16952,7 +17050,33 @@ def nm(text):
 OLD_TABS = dict.fromkeys(("popular", "all-software", "find", "community"), "get-software")
 
 
-def run_gui(update=False, tab=None, fix=None):
+def open_nix_settings(path):
+    """A .nix file is a program to install or, more often, settings, such as
+    the ones in /etc/nixos. Settings open in the text editor, as they did
+    before Sona Manager took .nix files. True when that was done."""
+    if not path.endswith(".nix"):
+        return False
+    files = package_files_module()
+    try:
+        files.look(path)
+        return False
+    except files.NotAPackage:
+        pass
+    except (RuntimeError, OSError):
+        return False
+    open_in_editor(path)
+    return True
+
+
+def open_in_editor(path):
+    """Open a file in the program for plain text."""
+    from gi.repository import Gio
+    app = Gio.AppInfo.get_default_for_type("text/plain", False)
+    if app:
+        app.launch([Gio.File.new_for_path(path)], None)
+
+
+def run_gui(update=False, tab=None, fix=None, files=None):
     global PERCENT_LINES
     import threading
     import gi
@@ -17410,6 +17534,7 @@ def run_gui(update=False, tab=None, fix=None):
             self.build_hardware()
             self.build_tuning()
             self.build_advanced()
+            self.build_package_files()
             self.build_get_software()
             self.build_games()
             self.build_teamtalk()
@@ -18350,6 +18475,9 @@ def run_gui(update=False, tab=None, fix=None):
             # to take the line selected in Installed Programs whatever page
             # was open, and spoke about another program.
             here = self.current_id()
+            if here == "packages":
+                self.package_remove()
+                return
             if here == "get-software":
                 self.sw_remove()
                 return
@@ -18362,6 +18490,9 @@ def run_gui(update=False, tab=None, fix=None):
             name = self.selected(self.mine)
             if not name:
                 self.say("Pick a program in Installed programs first.")
+                return
+            if name.startswith("package:"):
+                self.package_remove(name.removeprefix("package:"))
                 return
             info = {i[0]: i for i in installed_programs()}.get(name)
             p = removable(name)
@@ -18416,6 +18547,9 @@ def run_gui(update=False, tab=None, fix=None):
             name = self.selected(self.mine)
             if not name:
                 return
+            if name.startswith("package:"):
+                self.package_details(name.removeprefix("package:"))
+                return
             p = removable(name)
             if p is not None and (p.get("removed") or not p.get("installed")):
                 if not self.free() or not self.need_installed():
@@ -18448,6 +18582,9 @@ def run_gui(update=False, tab=None, fix=None):
                 return
             if name.startswith("flatpak:"):
                 self.say("Flathub programs can't be tried without installing them.")
+                return
+            if name.startswith("package:"):
+                self.say("This program is installed already.")
                 return
 
             def fn(log):
@@ -19073,14 +19210,17 @@ def run_gui(update=False, tab=None, fix=None):
             self.refresh_datetime()
             self.tell(result, error)
 
-        def ask(self, text, no_first=False):
+        def ask(self, text, no_first=False, after_work=False):
             """Yes or No. no_first: No is what Enter gives,
-            for a question about something that can't be undone."""
+            for a question about something that can't be undone. after_work:
+            it comes after work that took a while (see notice)."""
             q = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.QUESTION,
                                   buttons=Gtk.ButtonsType.YES_NO, text=text)
             if no_first:
                 q.set_default_response(Gtk.ResponseType.NO)
+            if after_work:
+                self.notice(q, text)
             self.log_focus(q)
             answer = q.run()
             q.destroy()
@@ -20195,12 +20335,13 @@ def run_gui(update=False, tab=None, fix=None):
             self.after_setting(result, error)
 
         def choose_from(self, title, choices, labels, current=None, parent=None,
-                        on_list=False):
+                        on_list=False, after_work=False):
             """A list to pick from, with a search box. Returns the choice.
             With current, the list opens on that choice, which is marked
             ", now"; choosing it again returns None, as there is nothing
             to change. parent: the window it is over, when not this one.
-            on_list: the keyboard starts in the list, not the search box."""
+            on_list: the keyboard starts in the list, not the search box.
+            after_work: it comes after work that took a while (see notice)."""
             d = Gtk.Dialog(title=title, transient_for=parent or self, modal=True)
             d.set_default_size(480, 460)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
@@ -20239,6 +20380,8 @@ def run_gui(update=False, tab=None, fix=None):
             d.show_all()
             self.log_focus(d)
             (lb.get_row_at_index(0) if on_list else entry).grab_focus()
+            if after_work:
+                self.notice(d, title)
             got = self.selected(lb) if d.run() == Gtk.ResponseType.OK else None
             d.destroy()
             return None if current is not None and got == current else got
@@ -20338,7 +20481,7 @@ def run_gui(update=False, tab=None, fix=None):
         # The categories, in groups. A group is a line in the Categories
         # list that opens and closes, so the list stays short.
         GROUPS = [
-            ("software", "Software", ["get-software", "installed", "advanced",
+            ("software", "Software", ["get-software", "installed", "packages", "advanced",
                                       "defaults", "games", "teamtalk"]),
             ("soundspeech", "Sound and Speech", ["sound", "miceffects", "speech", "clocksounds"]),
             ("devices", "Devices", ["keyboard", "shortcuts", "display", "bluetooth", "braille",
@@ -21773,6 +21916,7 @@ def run_gui(update=False, tab=None, fix=None):
                 ("Submit a program to the community...", self.comm_submit),
                 ("Read the community list again", self.comm_again),
                 ("Advanced...", self.sw_advanced),
+                ("Install a package file...", self.package_choose),
             ])
             self.pick_btn = btns[2]
             # Only while Community is the kind chosen.
@@ -22434,8 +22578,251 @@ def run_gui(update=False, tab=None, fix=None):
                 os.chmod(path, os.stat(path).st_mode | 0o111)
                 subprocess.Popen(["appimage-run", path], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.say(f"Starting {os.path.basename(path)}. From now on it also runs "
-                         "when you open it in the file manager.")
+                self.say(f"Starting {os.path.basename(path)}. In Sona Files, Enter on it "
+                         "offers to run it or to install it.")
+
+        # ----- Package Files -----
+        # Programs from package files, made for any common Linux
+        # (sona_package_files.py): chosen here, or opened in the file manager.
+
+        def build_package_files(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Install a program from a file you downloaded, whatever Linux it "
+                      "was made for: .deb, .rpm, Arch Linux packages, AppImages, snaps, "
+                      "Flatpaks, and packages for Sona and NixOS. Sona Manager makes a package "
+                      "for Sona of it, for your account only. Pressing Enter on such a file in "
+                      "the file manager opens it here too. The Sona team hasn't checked these "
+                      "programs.")
+            self.package_list = self.make_list("Programs from package files", None,
+                                               "Nothing is installed from a package file yet.")
+            page.pack_start(self.titled("Programs from package files", self.package_list),
+                            True, True, 0)
+            self.keyed(self.package_list, {
+                "Return": self.package_details, "KP_Enter": self.package_details,
+                "Delete": self.package_remove, "KP_Delete": self.package_remove})
+            btns = self.buttons(page, [
+                ("Install a package file...", self.package_choose),
+                ("Open the selected program", self.package_open),
+                ("Details", self.package_details),
+                ("Remove the selected program", self.package_remove),
+            ])
+            page.on_show = self.refresh_packages
+            self.add_tab(page, "Package Files", [self.package_list] + btns, "packages")
+
+        def refresh_packages(self):
+            """The list, from a check of what is really still installed."""
+            def done(have, error):
+                if error:
+                    self.say("Couldn't read the list: " + str(have))
+                    return
+                keep = self.selected(self.package_list)
+                self.fill(self.package_list, package_files_module().rows(have)
+                          or [("", "Nothing is installed from a package file yet.")])
+                self.reselect(self.package_list, keep)
+            self.background(lambda: package_files_module().installed(), done)
+
+        def package_after(self, result, error):
+            self.refresh_packages()
+            self.refresh_mine()
+            self.tell(result, error)
+
+        def package_choose(self):
+            if not self.free():
+                return
+            d = Gtk.FileChooserDialog(title="Install a package file", transient_for=self,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.OK)
+            for name, endings in (
+                    ("Package files", ("deb", "rpm", "pkg.tar.*", "xbps", "AppImage", "appimage",
+                                       "snap", "flatpak", "flatpakref", "nix-closure*", "nix",
+                                       "tar.*", "tgz", "txz", "tbz2", "zip", "7z")),
+                    ("All files", ())):
+                filt = Gtk.FileFilter()
+                filt.set_name(name)
+                for ending in endings:
+                    filt.add_pattern("*." + ending)
+                if not endings:
+                    filt.add_pattern("*")
+                d.add_filter(filt)
+            downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+            d.set_current_folder(downloads or os.path.expanduser("~/Downloads"))
+            self.log_focus(d)
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if path:
+                self.package_install([path])
+
+        def package_install(self, paths):
+            """Install package files, one after another: what each is, a
+            question, the work, and how it went."""
+            if not paths or not self.free():
+                return
+            path, files = paths[0], package_files_module()
+            name = os.path.basename(path)
+
+            def go_on(result=None, error=False):
+                if result or error:
+                    self.package_after(str(result or "") or "It didn't work, and nothing says why.", error)
+                self.package_install(paths[1:])
+
+            def looked(result, error):
+                if error:
+                    go_on(f"{name} can't be installed. {result}", True)
+                    return
+                package, have = result
+                if package.kind in ("flatpak", "flatpakref") and not flatpak_on():
+                    if self.ask(f"{name} is {files.KINDS[package.kind]}, and Flatpak is switched "
+                                "off on this computer. Go to Services to switch it on? Then open "
+                                "the file again."):
+                        package.forget()
+                        self.go_to_category("recommended")
+                        return
+                    package.forget()
+                    self.say("Nothing was installed.")
+                    go_on()
+                    return
+                other = {"appimage": ("_Run it without installing", self.package_run),
+                         "nix": ("Open in the _text editor", open_in_editor)}.get(package.kind)
+                # Only for the file itself: not for one in an archive, and only
+                # words go into the text editor.
+                if not os.path.isfile(path) or package.path != os.path.realpath(path) or (
+                        package.kind == "nix" and not package.more.get("text")):
+                    other = None
+                answer = self.package_question(files.about(package, have.get(package.ident)), other)
+                if answer == "other":
+                    other[1](path)
+                if answer != "install":
+                    package.forget()
+                    go_on()
+                    return
+                if package.kind in ("flatpak", "flatpakref"):
+                    self.work(f"Installing {package.title}.",
+                              lambda log: files.add_flatpak(package, log), go_on)
+                    return
+                make(package)
+
+            def make(package):
+                def choose():
+                    package.choice = self.choose_from(
+                        f"Which one starts {package.title}?", [p for p, _ in package.choices],
+                        dict(package.choices), on_list=True, after_work=True)
+                    if package.choice:
+                        make(package)
+                    else:
+                        package.forget()
+                        self.say("Nothing was installed.")
+                        go_on()
+                self.package_get(package.title, lambda log: files.make(package, log), go_on,
+                                 offer=not paths[1:], choose=choose)
+            large = os.path.isfile(path) and os.path.getsize(path) > 10 ** 8
+            self.work(f"Looking at {name}." + (" It is a large file, so this can take a minute." if large else ""),
+                      lambda log: (files.look(path), files.installed()), looked)
+
+        def package_get(self, title, fn, go_on, offer=True, choose=None):
+            """Have fn make a package ready, then install it. go_on(words,
+            error) comes at the end. offer: ask whether to open it then.
+            choose: what to do when fn needs an answer first."""
+            files = package_files_module()
+
+            def made(result, error):
+                if error:
+                    go_on(result, True)
+                    return
+                if result is None:
+                    choose()
+                    return
+                wrong = files.problem(result)
+                if wrong and not self.ask(wrong, no_first=True, after_work=True):
+                    result.forget()
+                    self.say("Nothing was installed.")
+                    go_on()
+                    return
+
+                def installed(said, error):
+                    name = result.package.ident
+                    have = {} if error else files.remembered().get(name, {})
+                    if not offer or not have.get("menu"):
+                        go_on(said, error)
+                        return
+                    go_on()
+                    self.refresh_packages()
+                    self.refresh_mine()
+                    if self.ask(f"{said}\n\nOpen {have['menu'][0][0]} now?", after_work=True):
+                        self.package_open(name)
+                self.work(f"Installing {title}.", lambda log: files.add(result, log), installed)
+            self.work(f"Getting {title} ready. The first time can take some minutes.", fn, made)
+
+        def package_question(self, text, other=None):
+            """Install, Cancel, or the other thing that can be done with the
+            file (its words first)."""
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE, text=text)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            if other:
+                d.add_button(other[0], 1)
+            d.add_button("_Install", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            self.notice(d, text)
+            self.log_focus(d)
+            answer = d.run()
+            d.destroy()
+            return {Gtk.ResponseType.OK: "install", 1: "other"}.get(answer)
+
+        def package_run(self, path):
+            """Run an AppImage as it is."""
+            try:
+                os.chmod(path, os.stat(path).st_mode | 0o100)
+                subprocess.Popen(["appimage-run", path], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError as e:
+                self.tell(f"Couldn't run it: {e}", True)
+                return
+            self.say(f"Starting {os.path.basename(path)}. To run it again, open it again.")
+
+        def package_picked(self, name=None):
+            """(name, what is known of it) of the one asked for, or of the
+            selected one; None, and it says why, when there is none."""
+            name = name or self.need(self.package_list,
+                                     "Nothing is installed from a package file yet.")
+            have = package_files_module().remembered()
+            if name and name not in have:
+                self.say("That one isn't installed any more.")
+                self.refresh_packages()
+            return (name, have[name]) if name in have else None
+
+        def package_open(self, name=None):
+            got = self.package_picked(name)
+            if not got:
+                return
+            name, entry = got
+            if entry.get("flatpak"):
+                cmd = ["flatpak", "run", entry["flatpak"]]
+            elif entry.get("menu"):
+                cmd = ["gio", "launch", entry["menu"][0][1]]
+            else:
+                self.say(package_files_module().said_installed(entry))
+                return
+            try:
+                subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+                self.say(f"Opening {entry['title']}.")
+            except OSError as e:
+                self.tell(f"Couldn't open {entry['title']}: {e}", True)
+
+        def package_details(self, name=None):
+            got = self.package_picked(name)
+            if got:
+                self.show_text(got[1]["title"], package_files_module().details(*got))
+
+        def package_remove(self, name=None):
+            if not self.free():
+                return
+            got = self.package_picked(name)
+            if got and self.ask(f"Remove {got[1]['title']} from your account?"):
+                self.work(f"Removing {got[1]['title']}.",
+                          lambda log: package_files_module().remove(got[0], log),
+                          self.package_after)
 
         # ----- Community programs, in Get Software -----
         # Programs made by people in Sona's community (sona_community.py):
@@ -27156,6 +27543,8 @@ def run_gui(update=False, tab=None, fix=None):
         # the fix starts at once, and its progress shows in the Hardware
         # category.
         GLib.idle_add(lambda: w.hw_fix_now(fix) and False)
+    if files:
+        GLib.idle_add(lambda: w.package_install(files) and False)
     Gtk.main()
     return 0
 
