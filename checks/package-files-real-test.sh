@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# checks/package-files-real-test.sh: package files from the internet, as
+# people download them, each installed with "sona package", tried, and removed.
+#
+#     checks/package-files-real-test.sh SONA KIND...
+#
+# SONA is Sona Manager's program (sona-manager's bin/sona). It installs into
+# the nix profile of whoever runs it, and downloads from the internet, so it is
+# not one of "nix flake check"'s checks: run it by hand, on a computer or in a
+# virtual machine where that is fine, after a change to
+# sona-tools/sona_package_files.py or package-files/. KIND is one or more of
+# the names of the functions below, without "try_"; all of them if left out.
+
+set -euo pipefail
+sona=$1
+shift
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+
+get() { curl -fsSL --retry 5 --retry-all-errors -o "$1" "$2"; }
+say() { printf '\n=== %s\n' "$*"; }
+# The name of a package's newest file in a Debian mirror's folder.
+newest() { curl -fsSL "$1" | grep -o "href=\"$2\"" | cut -d'"' -f2 | sort -V | tail -1; }
+
+# install FILE NAME: and it has to be in the list.
+install() {
+  "$sona" package look "$1"
+  "$sona" package install --yes "$1"
+  "$sona" package list | tee list
+  grep -q "^$2: " list
+}
+remove() {
+  "$sona" package remove "$1"
+  if "$sona" package list | grep -q "^$1: "; then echo "$1 is still there"; exit 1; fi
+}
+# has FILE WORDS: the words are in it.
+has() { grep -q -- "$2" "$1" || { echo "no \"$2\" in $1:"; head -20 "$1"; exit 1; }; }
+run() { timeout 60 "$HOME/.nix-profile/bin/$1" "${@:2}"; }
+
+debian=https://deb.debian.org/debian/pool/main
+
+# A program with a library and data of its own in two more packages beside it.
+try_deb() {
+  say "Debian: eSpeak NG with its library and its data"
+  for p in espeak-ng_ espeak-ng-data_ libespeak-ng1_; do
+    f=$(newest $debian/e/espeak-ng/ "${p}[^\"]*_amd64.deb")
+    get "$f" "$debian/e/espeak-ng/$f"
+  done
+  install espeak-ng_*.deb espeak-ng
+  run espeak-ng --version | tee said
+  has said "eSpeak NG"
+  run espeak-ng -w hello.wav "hello from Debian"
+  test "$(stat -c %s hello.wav)" -gt 20000
+  remove espeak-ng
+}
+
+# A game with a window, whose pictures and sounds are in another package.
+try_game() {
+  say "Debian: a game with its data"
+  for p in supertux_ supertux-data_; do
+    f=$(newest $debian/s/supertux/ "${p}[^\"]*\(amd64\|all\).deb")
+    get "$f" "$debian/s/supertux/$f"
+  done
+  "$sona" package look supertux_*.deb | tee said
+  has said "It needs supertux-data, which is in the same folder"
+  # Debian's newest can need a library in a version that NixOS doesn't have.
+  # Sona Manager then says which packages have it: this does as it says.
+  for _ in 1 2 3; do
+    printf 'yes\nno\n' | "$sona" package install supertux_*.deb | tee said || true
+    grep -q "Better: download" said || break
+    for p in $(sed -n 's/.*Better: download \(.*\) from where.*/\1/p' said | tr -d , | sed 's/ and / /'); do
+      # Where Debian has it: the folder is named after its source.
+      source=$(curl -fsSL "https://packages.debian.org/sid/$p" | grep -o 'href="/source/sid/[^"]*"' | head -1 | cut -d/ -f4 | tr -d '"')
+      f=$(newest "$debian/${source:0:1}/$source/" "${p}_[^\"]*_\(amd64\|all\).deb")
+      get "$f" "$debian/${source:0:1}/$source/$f"
+      echo "Got $f"
+    done
+  done
+  install supertux_*.deb supertux
+  run supertux2 --version | tee said
+  has said "supertux2"
+  # It goes on until it is stopped: that it found its data, too.
+  code=0
+  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 20 "$HOME/.nix-profile/bin/supertux2" --renderer sdl || code=$?
+  test $code = 124
+  remove supertux
+}
+
+# A speech engine for Speech Dispatcher.
+try_voice() {
+  say "Debian: a speech engine"
+  f=$(newest $debian/s/speech-dispatcher/ "speech-dispatcher-espeak-ng_[^\"]*_amd64.deb")
+  get "$f" "$debian/s/speech-dispatcher/$f"
+  install "$f" speech-dispatcher-espeak-ng
+  # Not in the place of Sona's own, where that is set up.
+  engine=~/.local/libexec/speech-dispatcher-modules/sd_espeak-ng
+  if grep -qs '"espeak-ng"' /etc/speech-dispatcher/speechd.conf; then engine=$engine-2; fi
+  printf 'INIT\nQUIT\n' | timeout 60 "$engine" ~/.config/speech-dispatcher/modules/"${engine##*/sd_}".conf | tee said
+  has said "299"
+  remove speech-dispatcher-espeak-ng
+  test -z "$(ls ~/.local/libexec/speech-dispatcher-modules)"
+}
+
+try_rpm() {
+  say "Fedora: sl, an .rpm"
+  base=https://dl.fedoraproject.org/pub/fedora/linux/releases
+  release=$(curl -fsSL $base/ | grep -oE 'href="[0-9]+/' | tr -dc '0-9\n' | sort -n | tail -1)
+  f=$(newest "$base/$release/Everything/x86_64/os/Packages/f/" "figlet-[^\"]*x86_64.rpm")
+  get "$f" "$base/$release/Everything/x86_64/os/Packages/f/$f"
+  install "$f" figlet
+  run figlet Sona | tee said
+  has said "____"
+  remove figlet
+}
+
+try_arch() {
+  say "Arch: an Arch package"
+  get figlet.pkg.tar.zst https://archlinux.org/packages/extra/x86_64/figlet/download/
+  install figlet.pkg.tar.zst figlet
+  run figlet Sona | tee said
+  has said "____"
+  remove figlet
+}
+
+try_appimage() {
+  say "An AppImage"
+  get appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+  install appimagetool-x86_64.AppImage appimagetool
+  run appimagetool --version 2>&1 | tee said
+  has said "appimagetool"
+  remove appimagetool
+}
+
+try_snap() {
+  say "A snap"
+  url=$(curl -fsSL -H 'Snap-Device-Series: 16' 'https://api.snapcraft.io/v2/snaps/info/hello?fields=download' \
+    | grep -oE 'https://[^"]*\.snap' | head -1)
+  get hello.snap "$url"
+  install hello.snap hello
+  run hello | tee said
+  has said "Hello, world!"
+  remove hello
+}
+
+try_archive() {
+  say "An archive with a ready-made program"
+  get ripgrep.tar.gz https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz
+  install ripgrep.tar.gz ripgrep
+  run ripgrep --version | tee said
+  has said "ripgrep 14"
+  remove ripgrep
+}
+
+try_nix() {
+  say "A Nix recipe"
+  cat > greeting.nix <<'N'
+{ writeShellScriptBin }: writeShellScriptBin "greeting" "echo hello from a recipe"
+N
+  install greeting.nix greeting
+  run greeting | tee said
+  has said "hello from a recipe"
+  # A recipe can't read the person's files while it is built.
+  echo "a secret" > ~/secret
+  cat > reader.nix <<'N'
+{ writeShellScriptBin }: writeShellScriptBin "reader" (builtins.readFile (/. + builtins.getEnv "HOME" + "/secret"))
+N
+  sed "s|builtins.getEnv \"HOME\"|\"$HOME\"|" reader.nix > reader2.nix
+  for f in reader.nix reader2.nix; do
+    if "$sona" package install --yes $f > said 2>&1; then cat said; exit 1; fi
+    tail -3 said
+  done
+  if grep -rqs "a secret" /nix/store/*-reader*; then exit 1; fi
+  # Only it, and not what it was built with.
+  test "$(grep -c '^ *"/nix/store' ~/.local/state/sona/package-files.json)" = 1
+  remove greeting
+}
+
+# One of the packages that are given out for Sona itself, such as a voice.
+try_closure() {
+  say "A package for Sona (NAME.nix-closure.xz)"
+  # Made here, so that no store on the internet has it: it has to come out of
+  # the file.
+  path=$(nix --extra-experimental-features 'nix-command flakes' build --impure --no-link --print-out-paths \
+    --expr '(import (builtins.getFlake "nixpkgs").outPath { }).writeShellScriptBin "sona-hello" "echo hello from the file"')
+  nix-store --query --requisites "$path" | xargs nix-store --export | xz -0 > sona-hello-x86_64-linux.nix-closure.xz
+  nix-store --delete "$path"
+  test ! -e "$path"
+  install sona-hello-x86_64-linux.nix-closure.xz sona-hello
+  run sona-hello | tee said
+  has said "hello from the file"
+  # Under a name made from what is in it, not the one it claims.
+  test ! -e "$path"
+  remove sona-hello
+}
+
+if [ $# = 0 ]; then
+  set -- deb game voice rpm arch appimage snap archive nix closure
+fi
+for kind; do "try_$kind"; done
+say "All of it worked."

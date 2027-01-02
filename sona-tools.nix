@@ -10,7 +10,8 @@
 { config, options, lib, pkgs, ... }:
 
 let
-  python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
+  # pyyaml: what a snap package says about itself (sona_package_files.py).
+  python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ps.pyyaml ]);
 
   # A stand-in winmm.dll for Windows games whose anti-cheat calls Wine a
   # "speed hack" (Ambush does). The game checks whether the Windows timing
@@ -82,6 +83,10 @@ let
       # Maker Tuning (sona-tune) opens the maker's Windows driver to read
       # it; these only unpack files, nothing in the driver is run.
       gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pkgs.innoextract pkgs.cabextract pkgs._7zz ]}")
+      # Package Files (sona_package_files.py): what opens the packages of
+      # other Linuxes.
+      gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath (with pkgs; [
+        libarchive squashfsTools zstd xz gzip bzip2 ])}")
       # Microphone effects (sona-mic-effects): the plugins, and PipeWire's
       # own programs after the system's (which match the running PipeWire).
       gappsWrapperArgs+=(--prefix SONA_LADSPA_PATH : "${micEffectsLadspa}")
@@ -164,6 +169,15 @@ let
       # (Sona Manager's Cloud Storage, sona cloud; home.nix runs it too;
       # checks/cloud-place-test.py).
       install -Dm644 sona_cloud.py $out/share/sona/sona_cloud.py
+      # Package Files: programs from package files, made for any common
+      # Linux (sona package; checks/package-files-test.py). Its desktop
+      # file and the kinds of files let the file manager open them with it
+      # (the default for them is in sona.nix).
+      install -Dm644 sona_package_files.py $out/share/sona/sona_package_files.py
+      install -Dm644 -t $out/share/sona/package-files package-files/*.nix package-files/*.json
+      install -Dm644 package-files/sona-package-files.xml \
+        $out/share/mime/packages/sona-package-files.xml
+      install -Dm644 package-files/sona-package.desktop $out/share/applications/sona-package.desktop
       install -Dm755 sona-keyring $out/bin/sona-keyring
       install -Dm755 sona-super-tap $out/bin/sona-super-tap
       install -Dm755 sona-keyboard $out/bin/sona-keyboard
